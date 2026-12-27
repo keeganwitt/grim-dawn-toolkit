@@ -26,6 +26,7 @@ import type {
   SharedStashCandidate,
   SharedStashView,
   ShrineStatusRow,
+  TransmogQueryResult,
   WorldMapPayload,
 } from "./types";
 
@@ -101,10 +102,34 @@ export const api = {
 
   getCharacterEquipment: () => invoke<CharacterEquipmentOverview>("get_character_equipment"),
 
-  getCharacterRenderScene: (weaponSet?: 1 | 2) =>
+  getCharacterRenderScene: (
+    weaponSet?: 1 | 2,
+    transmuteOverrides?: Record<string, string | null>,
+  ) =>
     invoke<CharacterRenderScene>("get_character_render_scene", {
       weaponSet: weaponSet ?? null,
+      transmuteOverrides: transmuteOverrides ?? null,
     }),
+
+  queryTransmogs: (params: {
+    slot: string;
+    query: string;
+    rarity?: string;
+    unlockedFilter?: "all" | "unlocked" | "locked";
+    limit?: number;
+    offset?: number;
+  }) =>
+    invoke<TransmogQueryResult>("query_transmogs", {
+      slot: params.slot,
+      query: params.query,
+      rarity: params.rarity || null,
+      unlockedFilter: params.unlockedFilter || "all",
+      limit: params.limit ?? 36,
+      offset: params.offset ?? 0,
+    }),
+
+  applyTransmogs: (changes: Record<string, string | null>) =>
+    invoke<ApplyResultPayload>("apply_transmogs", { changes }),
 
   getCharacterInventory: (savePath?: string) =>
     invoke<CharacterInventoryView>("get_character_inventory", {

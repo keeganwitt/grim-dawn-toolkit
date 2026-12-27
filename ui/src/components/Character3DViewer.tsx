@@ -6,12 +6,14 @@ import type { CharacterRenderScene } from "../types";
 interface Character3DViewerProps {
   characterSha: string;
   weaponSet?: 1 | 2;
+  transmuteOverrides?: Record<string, string | null>;
   embedded?: boolean;
 }
 
 export function Character3DViewer({
   characterSha,
   weaponSet,
+  transmuteOverrides,
   embedded = false,
 }: Character3DViewerProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
@@ -27,12 +29,14 @@ export function Character3DViewer({
     autoRotateRef.current = autoRotate;
   }, [autoRotate]);
 
+  const overridesKey = transmuteOverrides ? JSON.stringify(transmuteOverrides) : "";
+
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setError(null);
     api
-      .getCharacterRenderScene(weaponSet)
+      .getCharacterRenderScene(weaponSet, transmuteOverrides)
       .then((res) => {
         if (!cancelled) setSceneData(res);
       })
@@ -45,7 +49,7 @@ export function Character3DViewer({
     return () => {
       cancelled = true;
     };
-  }, [characterSha, weaponSet]);
+  }, [characterSha, weaponSet, overridesKey]);
 
   useEffect(() => {
     const container = hostRef.current;

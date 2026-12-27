@@ -399,6 +399,8 @@ export interface EquippedSlotView {
   suffix_name: string | null;
   component_name: string | null;
   augment_name: string | null;
+  transmute_id: string | null;
+  transmute_name: string | null;
   rarity: string | null;
   level_req: number;
   armor: number;
@@ -464,6 +466,8 @@ export interface GridItemView {
   suffix_name: string | null;
   component_name: string | null;
   augment_name: string | null;
+  transmute_id: string | null;
+  transmute_name: string | null;
   rarity: string | null;
   slot: string | null;
   level_req: number;
@@ -550,4 +554,20 @@ export interface MusicTrack {
   entry_name: string;
   size_bytes: number;
   is_stinger: boolean;
+}
+
+export interface TransmogCatalogItem {
+  id: string;
+  name: string;
+  slot: string;
+  rarity: string;
+  level_req: number;
+  unlocked: boolean;
+  icon_data_url: string | null;
+}
+
+export interface TransmogQueryResult {
+  total: number;
+  unlocked_in_slot: number;
+  items: TransmogCatalogItem[];
 }

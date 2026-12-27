@@ -1078,3 +1078,91 @@ fn list_and_extract_local_soundtrack_ogg() {
         bytes.len()
     );
 }
+
+#[test]
+fn transmog_apply_and_real_transmutes_parse() {
+    use gd_core::save::items::{EquippedContainer, EquippedItem, ItemBase};
+    use gd_core::transmog::{apply_transmogs_with_backup, parse_transmutes_bytes};
+
+    let temp = tempfile::tempdir().expect("tempdir");
+    let mgr = BackupManager::new(temp.path().join("backups"), 5).with_game_running_check(false);
+    let save_path = temp.path().join("_TransmogHero").join("player.gdc");
+    std::fs::create_dir_all(save_path.parent().unwrap()).unwrap();
+
+    let empty_eq = || EquippedItem {
+        base: ItemBase {
+            item_id: String::new(),
+            prefix_id: String::new(),
+            suffix_id: String::new(),
+            modifier_id: String::new(),
+            transmute_id: String::new(),
+            seed: 0,
+            relic_id: String::new(),
+            relic_bonus_id: String::new(),
+            relic_seed: 0,
+            enchantment_id: String::new(),
+            enchantment_level: 0,
+            enchantment_seed: 0,
+            ascendant_id: String::new(),
+            ascendant_2h_id: String::new(),
+            var1: 0,
+            stack_count: 0,
+            rerolls_used: 0,
+            affix_rerolls_used: 0,
+        },
+        attached: 0,
+    };
+
+    let mut save = synthetic_save();
+    save.inventory.flag = 1;
+    let mut eq_slots: Vec<EquippedItem> = (0..12).map(|_| empty_eq()).collect();
+    eq_slots[0].base.item_id = "records/items/gearhead/a01_head001.dbr".into();
+    save.inventory.equipment = Some(EquippedContainer {
+        use_alternate: 0,
+        equipment: eq_slots,
+        alternate1: 0,
+        weapon1: (0..2).map(|_| empty_eq()).collect(),
+        alternate2: 0,
+        weapon2: (0..2).map(|_| empty_eq()).collect(),
+    });
+    let orig_bytes = save.to_bytes();
+    std::fs::write(&save_path, &orig_bytes).unwrap();
+    let orig_sha = sha256_hex(&orig_bytes);
+
+    let changes = BTreeMap::from([(
+        "Head".to_string(),
+        Some("records/items/gearhead/d001_head.dbr".to_string()),
+    )]);
+    let (_, sha1) = apply_transmogs_with_backup(&save_path, &orig_sha, &changes, &mgr)
+        .expect("apply locked transmog");
+    let updated = CharacterSave::from_file(&save_path).expect("reload transmogged save");
+    assert_eq!(
+        updated.inventory.equipment.as_ref().unwrap().equipment[0]
+            .base
+            .transmute_id,
+        "records/items/gearhead/d001_head.dbr"
+    );
+
+    let clear = BTreeMap::from([("Head".to_string(), None)]);
+    apply_transmogs_with_backup(&save_path, &sha1, &clear, &mgr).expect("clear transmog");
+    let cleared = CharacterSave::from_file(&save_path).expect("reload cleared save");
+    assert_eq!(
+        cleared.inventory.equipment.as_ref().unwrap().equipment[0]
+            .base
+            .transmute_id,
+        ""
+    );
+
+    for root in discover_save_roots() {
+        let Some(base) = root.path.parent() else {
+            continue;
+        };
+        let p = base.join("transmutes.gst");
+        if p.is_file() {
+            let raw = std::fs::read(&p).unwrap();
+            let unlocked = parse_transmutes_bytes(&raw).expect("parse real transmutes.gst");
+            assert!(!unlocked.is_empty(), "expected unlocked illusions in transmutes.gst");
+            println!("Parsed {} unlocked illusions from {:?}", unlocked.len(), p);
+        }
+    }
+}

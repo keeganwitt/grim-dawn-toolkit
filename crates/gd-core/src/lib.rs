@@ -12,6 +12,7 @@ pub mod reference;
 pub mod respec;
 pub mod save;
 pub mod shrine_uids;
+pub mod transmog;
 pub mod worldmap;
 
 pub use backup::{
@@ -36,9 +37,14 @@ pub use inventory::{
 };
 pub use mesh::{
     CharacterRenderScene, RenderMeshPart, build_character_render_scene,
-    build_character_render_scene_with_weapon_set, parse_msh,
+    build_character_render_scene_with_options, build_character_render_scene_with_weapon_set,
+    parse_msh,
 };
 pub use music::{MusicTrack, export_music_track, extract_music_track_bytes, list_music_tracks};
+pub use transmog::{
+    TransmogCatalogItem, TransmogQueryResult, apply_transmogs_with_backup,
+    load_unlocked_transmutes_for_character, parse_transmutes_bytes, query_transmog_catalog,
+};
 pub use reference::{
     ItemEntry, MonsterEntry, PetEntry, ReferenceDatabase, ShrineEntry, SrShardScale, StatBlock,
 };

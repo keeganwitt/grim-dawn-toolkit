@@ -355,6 +355,8 @@ pub struct EquippedSlotView {
     pub suffix_name: Option<String>,
     pub component_name: Option<String>,
     pub augment_name: Option<String>,
+    pub transmute_id: Option<String>,
+    pub transmute_name: Option<String>,
     pub rarity: Option<String>,
     pub level_req: u32,
     pub armor: u32,
@@ -458,6 +460,8 @@ pub fn build_character_equipment_overview(
                 suffix_name: None,
                 component_name: None,
                 augment_name: None,
+                transmute_id: None,
+                transmute_name: None,
                 rarity: None,
                 level_req: 0,
                 armor: 0,
@@ -492,6 +496,20 @@ pub fn build_character_equipment_overview(
         let augment_name = (!eq.base.enchantment_id.is_empty())
             .then(|| ref_db.find_item(&eq.base.enchantment_id).map(|e| e.name.clone()))
             .flatten();
+        let transmute_id = (!eq.base.transmute_id.is_empty())
+            .then(|| normalize_record_path(&eq.base.transmute_id));
+        let transmute_name = transmute_id.as_ref().map(|tid| {
+            ref_db
+                .find_item(tid)
+                .map(|e| e.name.clone())
+                .unwrap_or_else(|| {
+                    tid.rsplit('/')
+                        .next()
+                        .unwrap_or(tid)
+                        .trim_end_matches(".dbr")
+                        .to_string()
+                })
+        });
 
         let mut parts = Vec::new();
         if let Some(ref p) = prefix_name {
@@ -521,6 +539,8 @@ pub fn build_character_equipment_overview(
             suffix_name,
             component_name,
             augment_name,
+            transmute_id,
+            transmute_name,
             rarity: entry.map(|e| e.rarity.clone()),
             level_req: entry.map(|e| e.level_req).unwrap_or(0),
             armor,

@@ -13,6 +13,7 @@ import { MasteryIcons } from "./components/MasteryIcons";
 import { ReviewApplyModal } from "./components/ReviewApplyModal";
 import { SkillTreeCanvas } from "./components/SkillTreeCanvas";
 import { SoundtrackPlayer } from "./components/SoundtrackPlayer";
+import { TransmogPanel } from "./components/TransmogPanel";
 import { WorldMapShrinesPanel } from "./components/WorldMapShrinesPanel";
 import type {
   CharacterSummary,
@@ -25,7 +26,7 @@ import type {
 } from "./types";
 
 type TopSection = "respec" | "calc" | "map_shrines" | "databases";
-type RespecTab = "gear" | "inventory" | "skills" | "attributes" | "devotions" | "history";
+type RespecTab = "gear" | "transmog" | "inventory" | "skills" | "attributes" | "devotions" | "history";
 
 export default function App() {
   const [database, setDatabase] = useState<GameDatabase | null>(null);
@@ -366,6 +367,12 @@ export default function App() {
                 Character &amp; Gear
               </button>
               <button
+                className={`tab-btn ${activeTab === "transmog" ? "active" : ""}`}
+                onClick={() => setActiveTab("transmog")}
+              >
+                Transmog &amp; Illusions
+              </button>
+              <button
                 className={`tab-btn ${activeTab === "inventory" ? "active" : ""}`}
                 onClick={() => setActiveTab("inventory")}
               >
@@ -477,6 +484,22 @@ export default function App() {
                     gameRunning={gameRunning}
                     onRename={handleRename}
                     onOpenInventoryTab={() => setActiveTab("inventory")}
+                  />
+                )}
+
+                {activeTab === "transmog" && (
+                  <TransmogPanel
+                    characterSha={loaded.summary.sha256}
+                    gameRunning={gameRunning}
+                    onApplied={(result, message) => {
+                      setLoaded(result.loaded);
+                      setDraft(result.loaded.draft);
+                      setPreview(result.loaded.preview);
+                      setStatusMessage({ kind: "ok", text: message });
+                      if (activeRootPath) {
+                        void scanRoot(activeRootPath, activeRootKind);
+                      }
+                    }}
                   />
                 )}
 

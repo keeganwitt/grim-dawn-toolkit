@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
@@ -21,8 +22,12 @@ use gd_core::inventory::{
     craft_item_into_container, discover_shared_stashes, query_affixes, remove_item_from_container,
     transfer_item_between_containers,
 };
-use gd_core::mesh::{CharacterRenderScene, build_character_render_scene_with_weapon_set};
+use gd_core::mesh::{CharacterRenderScene, build_character_render_scene_with_options};
 use gd_core::music::{MusicTrack, export_music_track, extract_music_track_bytes, list_music_tracks};
+use gd_core::transmog::{
+    TransmogQueryResult, apply_transmogs_with_backup, load_unlocked_transmutes_for_character,
+    query_transmog_catalog,
+};
 use gd_core::reference::{ItemEntry, MonsterEntry, PetEntry, ReferenceDatabase, SrShardScale};
 use gd_core::respec::{RespecDraft, RespecPreview, apply_respec_to_save, validate_respec};
 use gd_core::save::CharacterSave;
@@ -701,6 +706,7 @@ async fn get_character_equipment(
 #[tauri::command]
 async fn get_character_render_scene(
     weapon_set: Option<u8>,
+    transmute_overrides: Option<HashMap<String, Option<String>>>,
     state: State<'_, AppState>,
 ) -> Result<CharacterRenderScene, String> {
     let game_dir = state
@@ -719,8 +725,113 @@ async fn get_character_render_scene(
     };
 
     tauri::async_runtime::spawn_blocking(move || {
-        build_character_render_scene_with_weapon_set(&save, &game_dir, weapon_set)
-            .map_err(|e| e.to_string())
+        build_character_render_scene_with_options(
+            &save,
+            &game_dir,
+            weapon_set,
+            transmute_overrides.as_ref(),
+        )
+        .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn query_transmogs(
+    app: AppHandle,
+    slot: String,
+    query: String,
+    rarity: Option<String>,
+    unlocked_filter: Option<String>,
+    limit: Option<usize>,
+    offset: Option<usize>,
+    state: State<'_, AppState>,
+) -> Result<TransmogQueryResult, String> {
+    let ref_db = ensure_ref_db(&app, state.inner()).await?;
+    let game_dir = state.game_dir.lock().unwrap().clone();
+    let loaded_info = {
+        let guard = state.loaded_character.lock().unwrap();
+        guard
+            .as_ref()
+            .map(|l| (l.summary.save_path.clone(), l.summary.hardcore))
+    };
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let unlocked = loaded_info
+            .map(|(path, hc)| load_unlocked_transmutes_for_character(&path, hc))
+            .unwrap_or_default();
+        Ok(query_transmog_catalog(
+            &slot,
+            &query,
+            rarity.as_deref(),
+            unlocked_filter.as_deref(),
+            limit.unwrap_or(36),
+            offset.unwrap_or(0),
+            &ref_db,
+            &unlocked,
+            game_dir.as_deref(),
+        ))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn apply_transmogs(
+    changes: BTreeMap<String, Option<String>>,
+    state: State<'_, AppState>,
+) -> Result<ApplyResultPayload, String> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let db = state
+            .db
+            .lock()
+            .unwrap()
+            .clone()
+            .ok_or_else(|| "Game database not loaded.".to_string())?;
+        let summary = {
+            let guard = state.loaded_character.lock().unwrap();
+            guard
+                .as_ref()
+                .ok_or_else(|| "No character is currently loaded.".to_string())?
+                .summary
+                .clone()
+        };
+
+        let (backup, new_sha256) = apply_transmogs_with_backup(
+            &summary.save_path,
+            &summary.sha256,
+            &changes,
+            &backup_manager(&state.backup_root),
+        )
+        .map_err(|e| e.to_string())?;
+
+        let refreshed_summary = inspect_character_file(&summary.save_path, summary.source_kind)
+            .map_err(|e| e.to_string())?;
+        let refreshed_save =
+            CharacterSave::from_file(&summary.save_path).map_err(|e| e.to_string())?;
+        let refreshed_draft = RespecDraft::from_character(&refreshed_save, &db);
+        let refreshed_preview = validate_respec(&refreshed_save, &refreshed_draft, &db);
+        let backups = backup_manager(&state.backup_root)
+            .list_backups(&summary.save_path)
+            .map_err(|e| e.to_string())?;
+
+        *state.loaded_character.lock().unwrap() = Some(LoadedCharacterInternal {
+            summary: refreshed_summary.clone(),
+            save: refreshed_save,
+        });
+
+        Ok(ApplyResultPayload {
+            backup,
+            new_sha256,
+            loaded: LoadedCharacterPayload {
+                summary: refreshed_summary,
+                draft: refreshed_draft,
+                preview: refreshed_preview,
+                backups,
+            },
+        })
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1084,6 +1195,8 @@ fn main() {
             calculate_build_sheet,
             get_character_equipment,
             get_character_render_scene,
+            query_transmogs,
+            apply_transmogs,
             get_character_inventory,
             list_shared_stashes,
             get_shared_stash,

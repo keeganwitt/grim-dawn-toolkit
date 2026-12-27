@@ -487,6 +487,15 @@ pub fn build_character_render_scene_with_weapon_set(
     game_dir: &Path,
     weapon_set_override: Option<u8>,
 ) -> Result<CharacterRenderScene> {
+    build_character_render_scene_with_options(save, game_dir, weapon_set_override, None)
+}
+
+pub fn build_character_render_scene_with_options(
+    save: &CharacterSave,
+    game_dir: &Path,
+    weapon_set_override: Option<u8>,
+    transmute_overrides: Option<&HashMap<String, Option<String>>>,
+) -> Result<CharacterRenderScene> {
     let is_male = save.header.sex != 0;
     let pc_dbr = if is_male {
         "records/creatures/pc/malepc01.dbr"
@@ -510,7 +519,14 @@ pub fn build_character_render_scene_with_weapon_set(
         ];
         for (idx, slot_name) in worn_armor_slots {
             if let Some(item) = eq.equipment.get(idx) {
-                let visual_id = if !item.base.transmute_id.is_empty() {
+                let visual_id: &str = if let Some(overrides) = transmute_overrides
+                    && let Some(ov) = overrides.get(slot_name)
+                {
+                    match ov.as_deref().filter(|s| !s.is_empty()) {
+                        Some(id) => id,
+                        None => &item.base.item_id,
+                    }
+                } else if !item.base.transmute_id.is_empty() {
                     &item.base.transmute_id
                 } else {
                     &item.base.item_id
@@ -528,9 +544,22 @@ pub fn build_character_render_scene_with_weapon_set(
             _ => eq.use_alternate != 0,
         };
         let weapons = if use_alt { &eq.weapon2 } else { &eq.weapon1 };
-        for (idx, slot_name) in [(0, "Main Hand"), (1, "Off Hand")] {
+        let set_num = if use_alt { 2 } else { 1 };
+        for (idx, slot_name, override_key) in [
+            (0, "Main Hand", format!("Weapon {set_num} Main")),
+            (1, "Off Hand", format!("Weapon {set_num} Off")),
+        ] {
             if let Some(item) = weapons.get(idx) {
-                let visual_id = if !item.base.transmute_id.is_empty() {
+                let visual_id: &str = if let Some(overrides) = transmute_overrides
+                    && let Some(ov) = overrides
+                        .get(&override_key)
+                        .or_else(|| overrides.get(slot_name))
+                {
+                    match ov.as_deref().filter(|s| !s.is_empty()) {
+                        Some(id) => id,
+                        None => &item.base.item_id,
+                    }
+                } else if !item.base.transmute_id.is_empty() {
                     &item.base.transmute_id
                 } else {
                     &item.base.item_id

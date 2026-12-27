@@ -6,6 +6,47 @@ interface WorldMapShrinesPanelProps {
   loadedCharacterName: string | null;
 }
 
+function normalizeShrineMatchKey(name: string): string {
+  return name
+    .toLowerCase()
+    .replace(/['’\-_,.:()]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function findBestShrinePin(shrineName: string, pins: MapPin[]): MapPin | null {
+  const shrinePins = pins.filter((p) => p.kind === "shrine");
+  if (shrinePins.length === 0) return null;
+  const target = normalizeShrineMatchKey(shrineName);
+  const targetCompact = target.replace(/\s+/g, "");
+  const targetTokens = target.split(" ").filter((t) => t.length > 2);
+
+  let best: MapPin | null = null;
+  let bestScore = 0;
+  for (const pin of shrinePins) {
+    const norm = normalizeShrineMatchKey(pin.name);
+    const compact = norm.replace(/\s+/g, "");
+    if (norm === target || compact === targetCompact) {
+      return pin;
+    }
+    let score = 0;
+    if (compact.includes(targetCompact) || targetCompact.includes(compact)) {
+      score += 10;
+    }
+    const pinTokens = norm.split(" ").filter((t) => t.length > 2);
+    for (const tok of targetTokens) {
+      if (pinTokens.some((pt) => pt === tok || pt.includes(tok) || tok.includes(pt))) {
+        score += 3;
+      }
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      best = pin;
+    }
+  }
+  return bestScore > 0 ? best : null;
+}
+
 export function WorldMapShrinesPanel({ loadedCharacterName }: WorldMapShrinesPanelProps) {
   const [subTab, setSubTab] = useState<"shrines" | "map">("shrines");
   const [difficulty, setDifficulty] = useState<Difficulty>("normal");
@@ -20,6 +61,7 @@ export function WorldMapShrinesPanel({ loadedCharacterName }: WorldMapShrinesPan
   const [showShrines, setShowShrines] = useState(true);
   const [mapSearch, setMapSearch] = useState("");
   const [focusedPin, setFocusedPin] = useState<MapPin | null>(null);
+  const [pendingShrineName, setPendingShrineName] = useState<string | null>(null);
 
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const dragStateRef = useRef<{
@@ -68,7 +110,30 @@ export function WorldMapShrinesPanel({ loadedCharacterName }: WorldMapShrinesPan
   );
 
   useEffect(() => {
-    if (subTab !== "map" || !worldMap || centeredOnceRef.current) return;
+    if (subTab !== "map" || !worldMap) return;
+    if (pendingShrineName) {
+      const match = findBestShrinePin(pendingShrineName, worldMap.pins);
+      setPendingShrineName(null);
+      if (match) {
+        const targetZoom = Math.max(mapZoom, 0.85);
+        setShowShrines(true);
+        setFocusedPin(match);
+        setMapZoom(targetZoom);
+        centeredOnceRef.current = true;
+        requestAnimationFrame(() => {
+          const vp = viewportRef.current;
+          if (vp) {
+            vp.scrollTo({
+              left: Math.max(0, match.x * targetZoom - vp.clientWidth / 2),
+              top: Math.max(0, match.y * targetZoom - vp.clientHeight / 2),
+              behavior: "smooth",
+            });
+          }
+        });
+        return;
+      }
+    }
+    if (centeredOnceRef.current) return;
     const vp = viewportRef.current;
     if (!vp) return;
     const devils = worldMap.pins.find((p) => p.name.toLowerCase().includes("devil's crossing"));
@@ -77,7 +142,12 @@ export function WorldMapShrinesPanel({ loadedCharacterName }: WorldMapShrinesPan
     vp.scrollLeft = Math.max(0, targetX * mapZoom - vp.clientWidth / 2);
     vp.scrollTop = Math.max(0, targetY * mapZoom - vp.clientHeight / 2);
     centeredOnceRef.current = true;
-  }, [subTab, worldMap, mapZoom]);
+  }, [subTab, worldMap, mapZoom, pendingShrineName]);
+
+  const handleLocateShrineOnMap = (shrineName: string) => {
+    setPendingShrineName(shrineName);
+    setSubTab("map");
+  };
 
   const adjustZoomAroundCenter = useCallback(
     (nextZoom: number) => {
@@ -238,6 +308,7 @@ export function WorldMapShrinesPanel({ loadedCharacterName }: WorldMapShrinesPan
                     <th>Shrine</th>
                     <th>Status ({difficulty})</th>
                     <th>Type</th>
+                    <th></th>
                   </tr>
                 </thead>
                 <tbody>
@@ -262,7 +333,12 @@ export function WorldMapShrinesPanel({ loadedCharacterName }: WorldMapShrinesPan
                           : row.shrine.ultimate_locked;
 
                     return (
-                      <tr key={row.shrine.id}>
+                      <tr
+                        key={row.shrine.id}
+                        className="shrine-row-clickable"
+                        title={`Locate ${row.shrine.name} on the World Map`}
+                        onClick={() => handleLocateShrineOnMap(row.shrine.name)}
+                      >
                         <td>Act {row.shrine.act}</td>
                         <td>{row.shrine.name}</td>
                         <td>
@@ -275,6 +351,18 @@ export function WorldMapShrinesPanel({ loadedCharacterName }: WorldMapShrinesPan
                           )}
                         </td>
                         <td>{locked ? "Desecrated / Locked" : "Ruined"}</td>
+                        <td style={{ textAlign: "right" }}>
+                          <button
+                            type="button"
+                            className="gd-mini-btn"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleLocateShrineOnMap(row.shrine.name);
+                            }}
+                          >
+                            Show on Map
+                          </button>
+                        </td>
                       </tr>
                     );
                   })}
