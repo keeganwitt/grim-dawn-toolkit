@@ -1,0 +1,219 @@
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+use crate::error::Result;
+use crate::save::CharacterSave;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SaveSourceKind {
+    SteamCloud,
+    LocalDocuments,
+    Custom,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SaveRootCandidate {
+    pub kind: SaveSourceKind,
+    pub label: String,
+    pub path: PathBuf,
+    pub character_count: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CharacterSummary {
+    pub id: String,
+    pub folder_name: String,
+    pub save_path: PathBuf,
+    pub source_kind: SaveSourceKind,
+    pub name: String,
+    pub level: u32,
+    pub class_id: String,
+    pub hardcore: bool,
+    pub expansion_status: u8,
+    pub sha256: String,
+}
+
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(bytes);
+    let digest = hasher.finalize();
+    let mut out = String::with_capacity(64);
+    for b in digest {
+        use std::fmt::Write;
+        let _ = write!(&mut out, "{b:02x}");
+    }
+    out
+}
+
+pub fn detect_game_install_dirs() -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
+    let static_paths = [
+        r"C:\Program Files (x86)\Steam\steamapps\common\Grim Dawn",
+        r"C:\Program Files\Steam\steamapps\common\Grim Dawn",
+        r"C:\Program Files (x86)\GOG Galaxy\Games\Grim Dawn",
+        r"C:\GOG Games\Grim Dawn",
+        r"D:\SteamLibrary\steamapps\common\Grim Dawn",
+        r"D:\Games\Grim Dawn",
+    ];
+    for p in static_paths {
+        let path = PathBuf::from(p);
+        if path.join("database").join("database.arz").is_file() {
+            candidates.push(path);
+        }
+    }
+
+    if let Some(steam_vdf) = find_steam_library_vdf()
+        && let Ok(text) = std::fs::read_to_string(steam_vdf)
+    {
+        for line in text.lines() {
+            let trimmed = line.trim();
+            if trimmed.starts_with("\"path\"") {
+                let parts: Vec<&str> = trimmed.split('"').collect();
+                if let Some(lib_path) = parts.get(3) {
+                    let unescaped = lib_path.replace("\\\\", "\\");
+                    let gd = PathBuf::from(unescaped)
+                        .join("steamapps")
+                        .join("common")
+                        .join("Grim Dawn");
+                    if gd.join("database").join("database.arz").is_file() && !candidates.contains(&gd)
+                    {
+                        candidates.push(gd);
+                    }
+                }
+            }
+        }
+    }
+
+    candidates
+}
+
+fn find_steam_library_vdf() -> Option<PathBuf> {
+    for base in [r"C:\Program Files (x86)\Steam", r"C:\Program Files\Steam"] {
+        let p = PathBuf::from(base).join("steamapps").join("libraryfolders.vdf");
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    None
+}
+
+pub fn discover_save_roots() -> Vec<SaveRootCandidate> {
+    let mut roots = Vec::new();
+
+    if let Ok(user_profile) = std::env::var("USERPROFILE") {
+        let docs_candidates = [
+            PathBuf::from(&user_profile)
+                .join("Documents")
+                .join("My Games")
+                .join("Grim Dawn")
+                .join("save")
+                .join("main"),
+            PathBuf::from(&user_profile)
+                .join("OneDrive")
+                .join("Documents")
+                .join("My Games")
+                .join("Grim Dawn")
+                .join("save")
+                .join("main"),
+        ];
+        for path in docs_candidates {
+            if path.is_dir() {
+                let count = count_characters_in_root(&path);
+                roots.push(SaveRootCandidate {
+                    kind: SaveSourceKind::LocalDocuments,
+                    label: "Local / GOG Documents Saves".to_string(),
+                    path,
+                    character_count: count,
+                });
+            }
+        }
+    }
+
+    for steam_base in [r"C:\Program Files (x86)\Steam", r"C:\Program Files\Steam"] {
+        let userdata = PathBuf::from(steam_base).join("userdata");
+        let Ok(entries) = std::fs::read_dir(&userdata) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let main_dir = entry
+                .path()
+                .join("219990")
+                .join("remote")
+                .join("save")
+                .join("main");
+            if main_dir.is_dir() {
+                let account_id = entry.file_name().to_string_lossy().into_owned();
+                let count = count_characters_in_root(&main_dir);
+                roots.push(SaveRootCandidate {
+                    kind: SaveSourceKind::SteamCloud,
+                    label: format!("Steam Cloud Saves (Account {account_id})"),
+                    path: main_dir,
+                    character_count: count,
+                });
+            }
+        }
+    }
+
+    roots
+}
+
+fn count_characters_in_root(root: &Path) -> usize {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return 0;
+    };
+    entries
+        .flatten()
+        .filter(|e| e.path().join("player.gdc").is_file())
+        .count()
+}
+
+pub fn scan_characters(root: impl AsRef<Path>, source_kind: SaveSourceKind) -> Result<Vec<CharacterSummary>> {
+    let root = root.as_ref();
+    let mut results = Vec::new();
+
+    if root.join("player.gdc").is_file() {
+        if let Ok(summary) = inspect_character_file(&root.join("player.gdc"), source_kind.clone()) {
+            results.push(summary);
+        }
+        return Ok(results);
+    }
+
+    for entry in std::fs::read_dir(root)? {
+        let entry = entry?;
+        let candidate = entry.path().join("player.gdc");
+        if candidate.is_file()
+            && let Ok(summary) = inspect_character_file(&candidate, source_kind.clone())
+        {
+            results.push(summary);
+        }
+    }
+
+    results.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    Ok(results)
+}
+
+pub fn inspect_character_file(path: &Path, source_kind: SaveSourceKind) -> Result<CharacterSummary> {
+    let bytes = std::fs::read(path)?;
+    let sha256 = sha256_hex(&bytes);
+    let save = CharacterSave::from_bytes(&bytes)?;
+    let folder_name = path
+        .parent()
+        .and_then(|p| p.file_name())
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| save.header.name.clone());
+    Ok(CharacterSummary {
+        id: path.to_string_lossy().into_owned(),
+        folder_name,
+        save_path: path.to_path_buf(),
+        source_kind,
+        name: save.header.name,
+        level: save.header.level,
+        class_id: save.header.class_id,
+        hardcore: save.header.hardcore != 0,
+        expansion_status: save.header.expansion_status,
+        sha256,
+    })
+}

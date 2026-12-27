@@ -1,0 +1,53 @@
+pub mod archive;
+pub mod backup;
+pub mod calc;
+pub mod cipher;
+pub mod discovery;
+pub mod error;
+pub mod gamedata;
+pub mod inventory;
+pub mod mesh;
+pub mod music;
+pub mod reference;
+pub mod respec;
+pub mod save;
+pub mod shrine_uids;
+pub mod worldmap;
+
+pub use backup::{
+    BackupEntry, BackupManager, DEFAULT_BACKUP_RETENTION, is_grim_dawn_running,
+};
+pub use calc::{
+    BuildInput, CalculatedBuild, CharacterEquipmentOverview, Difficulty, EffectiveSkillRank,
+    EquippedSlotView, ResistanceSummary, build_character_equipment_overview, calculate_build,
+};
+pub use discovery::{
+    CharacterSummary, SaveRootCandidate, SaveSourceKind, detect_game_install_dirs,
+    discover_save_roots, inspect_character_file, scan_characters, sha256_hex,
+};
+pub use error::{GdError, Result};
+pub use gamedata::{ConstellationDef, DevotionStarDef, GameDatabase, MasteryDef, SkillDef};
+pub use inventory::{
+    AffixOption, CharacterInventoryView, ContainerRef, CraftItemRequest, GridItemView,
+    InventoryBagView, InventoryMutationResult, SharedStashCandidate, SharedStashView,
+    StashPageView, build_character_inventory_view, build_shared_stash_view,
+    craft_item_into_container, discover_shared_stashes, query_affixes, remove_item_from_container,
+    transfer_item_between_containers,
+};
+pub use mesh::{
+    CharacterRenderScene, RenderMeshPart, build_character_render_scene,
+    build_character_render_scene_with_weapon_set, parse_msh,
+};
+pub use music::{MusicTrack, export_music_track, extract_music_track_bytes, list_music_tracks};
+pub use reference::{
+    ItemEntry, MonsterEntry, PetEntry, ReferenceDatabase, ShrineEntry, SrShardScale, StatBlock,
+};
+pub use respec::{
+    PointBudgets, RespecDiff, RespecDraft, RespecPreview, SkillChange, ValidationIssue,
+    apply_respec_to_save, validate_respec,
+};
+pub use save::{CharacterSave, SharedStash};
+pub use worldmap::{
+    MapLabel, MapPin, MapTileInfo, ShrineStatusRow, WorldMapPayload, build_shrine_checklist,
+    load_world_map,
+};
