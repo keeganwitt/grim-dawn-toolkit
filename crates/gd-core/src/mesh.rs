@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -490,6 +490,30 @@ pub fn build_character_render_scene_with_weapon_set(
     build_character_render_scene_with_options(save, game_dir, weapon_set_override, None)
 }
 
+pub fn build_speculative_render_scene(
+    is_male: bool,
+    equipped_items: &BTreeMap<String, String>,
+    game_dir: &Path,
+) -> Result<CharacterRenderScene> {
+    let worn_slots = [
+        "Head",
+        "Chest",
+        "Legs",
+        "Feet",
+        "Hands",
+        "Shoulders",
+        "Main Hand",
+        "Off Hand",
+    ];
+    let mut active_slots = Vec::new();
+    for slot_name in worn_slots {
+        if let Some(id) = equipped_items.get(slot_name).filter(|s| !s.is_empty()) {
+            active_slots.push((slot_name, normalize_record_path(id)));
+        }
+    }
+    build_render_scene_from_slots("Speculative Build", is_male, None, active_slots, game_dir)
+}
+
 pub fn build_character_render_scene_with_options(
     save: &CharacterSave,
     game_dir: &Path,
@@ -497,15 +521,6 @@ pub fn build_character_render_scene_with_options(
     transmute_overrides: Option<&HashMap<String, Option<String>>>,
 ) -> Result<CharacterRenderScene> {
     let is_male = save.header.sex != 0;
-    let pc_dbr = if is_male {
-        "records/creatures/pc/malepc01.dbr"
-    } else {
-        "records/creatures/pc/femalepc01.dbr"
-    };
-
-    let mut wanted_dbrs: HashSet<String> = HashSet::new();
-    wanted_dbrs.insert(pc_dbr.to_string());
-
     let mut active_slots: Vec<(&str, String)> = Vec::new();
     if let Some(eq) = &save.inventory.equipment {
         // Only armor slots that have worn body meshes (jewelry/waist/medal/relic meshes are ground-drop loot props).
@@ -532,9 +547,7 @@ pub fn build_character_render_scene_with_options(
                     &item.base.item_id
                 };
                 if !visual_id.is_empty() {
-                    let norm = normalize_record_path(visual_id);
-                    wanted_dbrs.insert(norm.clone());
-                    active_slots.push((slot_name, norm));
+                    active_slots.push((slot_name, normalize_record_path(visual_id)));
                 }
             }
         }
@@ -565,12 +578,33 @@ pub fn build_character_render_scene_with_options(
                     &item.base.item_id
                 };
                 if !visual_id.is_empty() {
-                    let norm = normalize_record_path(visual_id);
-                    wanted_dbrs.insert(norm.clone());
-                    active_slots.push((slot_name, norm));
+                    active_slots.push((slot_name, normalize_record_path(visual_id)));
                 }
             }
         }
+    }
+
+    let pc_tex = (!save.info.texture.is_empty()).then_some(save.info.texture.as_str());
+    build_render_scene_from_slots(&save.header.name, is_male, pc_tex, active_slots, game_dir)
+}
+
+fn build_render_scene_from_slots(
+    character_name: &str,
+    is_male: bool,
+    pc_texture_override: Option<&str>,
+    active_slots: Vec<(&str, String)>,
+    game_dir: &Path,
+) -> Result<CharacterRenderScene> {
+    let pc_dbr = if is_male {
+        "records/creatures/pc/malepc01.dbr"
+    } else {
+        "records/creatures/pc/femalepc01.dbr"
+    };
+
+    let mut wanted_dbrs: HashSet<String> = HashSet::new();
+    wanted_dbrs.insert(pc_dbr.to_string());
+    for (_, norm) in &active_slots {
+        wanted_dbrs.insert(norm.clone());
     }
 
     let mut records: HashMap<String, DbrRecord> = HashMap::new();
@@ -625,8 +659,8 @@ pub fn build_character_render_scene_with_options(
                 "creatures/pc/heroine_00_head.msh".to_string()
             }
         });
-    let pc_base_tex = if !save.info.texture.is_empty() {
-        Some(normalize_record_path(&save.info.texture))
+    let pc_base_tex = if let Some(tex) = pc_texture_override {
+        Some(normalize_record_path(tex))
     } else {
         records
             .get(pc_dbr)
@@ -794,7 +828,7 @@ pub fn build_character_render_scene_with_options(
     }
 
     Ok(CharacterRenderScene {
-        character_name: save.header.name.clone(),
+        character_name: character_name.to_string(),
         parts,
         warnings,
     })

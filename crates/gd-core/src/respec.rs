@@ -234,6 +234,194 @@ pub fn validate_respec(
         }
     }
 
+    validate_skills(draft, &active_masteries, db, &mut issues);
+
+    let affinities = validate_devotions(draft, db, &mut issues);
+    let diff = compute_diff(source, &source_draft, draft, db);
+
+    RespecPreview {
+        valid: issues.is_empty(),
+        budgets: PointBudgets {
+            earned_attribute_points,
+            spent_attribute_points,
+            available_attribute_points,
+            earned_skill_points,
+            spent_skill_points,
+            available_skill_points,
+            earned_devotion_points,
+            spent_devotion_points,
+            available_devotion_points,
+            max_masteries_allowed,
+        },
+        affinities,
+        issues,
+        diff,
+    }
+}
+
+pub fn speculative_budgets_for_level(level: u32, max_devotion_points: u32) -> (u32, u32, u32, u32) {
+    let lvl = level.clamp(1, 100);
+    let quest_attrs = if lvl >= 90 {
+        8
+    } else if lvl >= 50 {
+        4
+    } else {
+        0
+    };
+    let earned_attrs = lvl.saturating_sub(1) + quest_attrs;
+
+    let mut level_skills = 0u32;
+    for l in 2..=lvl {
+        level_skills += if l <= 50 {
+            3
+        } else if l <= 90 {
+            2
+        } else {
+            1
+        };
+    }
+    let quest_skills = if lvl >= 90 {
+        11
+    } else if lvl >= 50 {
+        7
+    } else if lvl >= 25 {
+        3
+    } else {
+        0
+    };
+    let earned_skills = level_skills + quest_skills;
+    let max_masteries = if lvl >= 10 {
+        2
+    } else if lvl >= 2 {
+        1
+    } else {
+        0
+    };
+    (earned_attrs, earned_skills, max_devotion_points, max_masteries)
+}
+
+pub fn validate_speculative_draft(
+    level: u32,
+    draft: &RespecDraft,
+    db: &GameDatabase,
+) -> RespecPreview {
+    let (
+        earned_attribute_points,
+        earned_skill_points,
+        earned_devotion_points,
+        max_masteries_allowed,
+    ) = speculative_budgets_for_level(level, db.max_devotion_points);
+
+    let mut issues = Vec::new();
+    let spent_attribute_points = draft.physique_points + draft.cunning_points + draft.spirit_points;
+    let available_attribute_points =
+        earned_attribute_points as i32 - spent_attribute_points as i32;
+    if available_attribute_points < 0 {
+        issues.push(ValidationIssue {
+            code: "attribute_budget_exceeded".to_string(),
+            message: format!(
+                "Spent {spent_attribute_points} attribute points, exceeding Level {level} budget of {earned_attribute_points}."
+            ),
+            skill_id: None,
+            constellation_id: None,
+        });
+    }
+
+    let spent_skill_points: u32 = draft.skill_ranks.values().sum();
+    let available_skill_points = earned_skill_points as i32 - spent_skill_points as i32;
+    if available_skill_points < 0 {
+        issues.push(ValidationIssue {
+            code: "skill_budget_exceeded".to_string(),
+            message: format!(
+                "Spent {spent_skill_points} skill points, exceeding Level {level} budget of {earned_skill_points}."
+            ),
+            skill_id: None,
+            constellation_id: None,
+        });
+    }
+
+    let spent_devotion_points = draft.devotion_stars.len() as u32;
+    let available_devotion_points = earned_devotion_points as i32 - spent_devotion_points as i32;
+    if available_devotion_points < 0 {
+        issues.push(ValidationIssue {
+            code: "devotion_budget_exceeded".to_string(),
+            message: format!(
+                "Spent {spent_devotion_points} devotion points, exceeding cap of {earned_devotion_points}."
+            ),
+            skill_id: None,
+            constellation_id: None,
+        });
+    }
+
+    let mut active_masteries: Vec<u32> = draft.selected_masteries.clone();
+    active_masteries.sort_unstable();
+    active_masteries.dedup();
+    if active_masteries.len() as u32 > max_masteries_allowed {
+        issues.push(ValidationIssue {
+            code: "too_many_masteries".to_string(),
+            message: format!(
+                "Selected {} masteries, but Level {level} allows at most {max_masteries_allowed}.",
+                active_masteries.len()
+            ),
+            skill_id: None,
+            constellation_id: None,
+        });
+    }
+
+    for &m_idx in &active_masteries {
+        if db.mastery_by_index(m_idx).is_none() {
+            issues.push(ValidationIssue {
+                code: "unknown_mastery".to_string(),
+                message: format!("Mastery index {m_idx} was not found in the game database."),
+                skill_id: None,
+                constellation_id: None,
+            });
+        }
+    }
+
+    validate_skills(draft, &active_masteries, db, &mut issues);
+    let affinities = validate_devotions(draft, db, &mut issues);
+    let class_name = db.class_display_name(&active_masteries);
+
+    RespecPreview {
+        valid: issues.is_empty(),
+        budgets: PointBudgets {
+            earned_attribute_points,
+            spent_attribute_points,
+            available_attribute_points,
+            earned_skill_points,
+            spent_skill_points,
+            available_skill_points,
+            earned_devotion_points,
+            spent_devotion_points,
+            available_devotion_points,
+            max_masteries_allowed,
+        },
+        affinities,
+        issues,
+        diff: RespecDiff {
+            masteries_removed: Vec::new(),
+            masteries_added: Vec::new(),
+            class_name_before: class_name.clone(),
+            class_name_after: class_name,
+            skill_changes: Vec::new(),
+            devotion_stars_removed: Vec::new(),
+            devotion_stars_added: Vec::new(),
+            physique_delta: 0,
+            cunning_delta: 0,
+            spirit_delta: 0,
+            hotbar_slots_cleared: 0,
+            has_changes: false,
+        },
+    }
+}
+
+fn validate_skills(
+    draft: &RespecDraft,
+    active_masteries: &[u32],
+    db: &GameDatabase,
+    issues: &mut Vec<ValidationIssue>,
+) {
     for (raw_id, &rank) in &draft.skill_ranks {
         if rank == 0 {
             continue;
@@ -322,28 +510,6 @@ pub fn validate_respec(
                 });
             }
         }
-    }
-
-    let affinities = validate_devotions(draft, db, &mut issues);
-    let diff = compute_diff(source, &source_draft, draft, db);
-
-    RespecPreview {
-        valid: issues.is_empty(),
-        budgets: PointBudgets {
-            earned_attribute_points,
-            spent_attribute_points,
-            available_attribute_points,
-            earned_skill_points,
-            spent_skill_points,
-            available_skill_points,
-            earned_devotion_points,
-            spent_devotion_points,
-            available_devotion_points,
-            max_masteries_allowed,
-        },
-        affinities,
-        issues,
-        diff,
     }
 }
 

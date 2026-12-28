@@ -7,6 +7,10 @@ interface Character3DViewerProps {
   characterSha: string;
   weaponSet?: 1 | 2;
   transmuteOverrides?: Record<string, string | null>;
+  speculative?: {
+    isMale: boolean;
+    equippedItems: Record<string, string>;
+  };
   embedded?: boolean;
 }
 
@@ -14,6 +18,7 @@ export function Character3DViewer({
   characterSha,
   weaponSet,
   transmuteOverrides,
+  speculative,
   embedded = false,
 }: Character3DViewerProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
@@ -30,13 +35,18 @@ export function Character3DViewer({
   }, [autoRotate]);
 
   const overridesKey = transmuteOverrides ? JSON.stringify(transmuteOverrides) : "";
+  const speculativeKey = speculative
+    ? `${speculative.isMale ? "m" : "f"}:${JSON.stringify(speculative.equippedItems)}`
+    : "";
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setError(null);
-    api
-      .getCharacterRenderScene(weaponSet, transmuteOverrides)
+    const req = speculative
+      ? api.getSpeculativeRenderScene(speculative.isMale, speculative.equippedItems)
+      : api.getCharacterRenderScene(weaponSet, transmuteOverrides);
+    req
       .then((res) => {
         if (!cancelled) setSceneData(res);
       })
@@ -49,7 +59,7 @@ export function Character3DViewer({
     return () => {
       cancelled = true;
     };
-  }, [characterSha, weaponSet, overridesKey]);
+  }, [characterSha, weaponSet, overridesKey, speculativeKey]);
 
   useEffect(() => {
     const container = hostRef.current;

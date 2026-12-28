@@ -2064,3 +2064,192 @@ select {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+.planner-topbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 14px;
+}
+
+.planner-subbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.planner-main-grid {
+  display: grid;
+  grid-template-columns: 1fr 310px;
+  gap: 14px;
+  align-items: start;
+}
+
+@media (max-width: 1180px) {
+  .planner-main-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.planner-sheet {
+  position: sticky;
+  top: 0;
+}
+
+.planner-gear-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 10px;
+}
+
+.planner-gear-card {
+  padding: 10px;
+  border-radius: 8px;
+  background: var(--bg-2);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.planner-gear-card.rarity-legendary {
+  border-color: #9b6dff;
+}
+
+.planner-gear-card.rarity-epic {
+  border-color: #5a9bff;
+}
+
+.planner-gear-card.rarity-rare {
+  border-color: #58c966;
+}
+
+.planner-gear-card.rarity-magical {
+  border-color: #e0c34a;
+}
+
+.planner-gear-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.planner-gear-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.share-code-box {
+  width: 100%;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  background: var(--bg-0);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 8px 10px;
+  resize: vertical;
+  word-break: break-all;
+}
+
+.planner-paperdoll-wrap {
+  display: grid;
+  grid-template-columns: minmax(450px, 510px) minmax(240px, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+
+@media (max-width: 1320px) {
+  .planner-paperdoll-wrap {
+    grid-template-columns: 1fr;
+  }
+}
+
+.gd-silhouette-stage {
+  position: relative;
+  flex: 1;
+  min-height: 292px;
+  border-radius: 6px;
+  border: 1.5px solid #4b4335;
+  background: radial-gradient(circle at 50% 42%, #242327 0%, #0b0c10 100%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 10px;
+  overflow: hidden;
+}
+
+.gd-silhouette-svg {
+  width: 155px;
+  height: 235px;
+  filter: drop-shadow(0 6px 14px rgba(0, 0, 0, 0.75));
+}
+
+.gd-silhouette-caption {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--gold);
+}
+
+.planner-slot-detail {
+  padding: 14px;
+  border-radius: 10px;
+  background: var(--bg-2);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.planner-slot-detail.rarity-legendary {
+  border-color: #9b6dff;
+}
+
+.planner-slot-detail.rarity-epic {
+  border-color: #5a9bff;
+}
+
+.planner-slot-detail.rarity-rare {
+  border-color: #58c966;
+}
+
+.planner-slot-detail.rarity-magical {
+  border-color: #e0c34a;
+}
+
+.planner-socket-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--bg-1);
+  border: 1px solid var(--border);
+  font-size: 12.5px;
+}
+
+.planner-socket-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.planner-slot-quicklist {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}

@@ -41,6 +41,24 @@ pub struct BuildInput {
     pub difficulty: Difficulty,
     pub draft: RespecDraft,
     pub equipped_items: BTreeMap<String, String>,
+    #[serde(default)]
+    pub slot_components: BTreeMap<String, String>,
+    #[serde(default)]
+    pub slot_augments: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BuildSlotSummary {
+    pub item_id: String,
+    pub name: String,
+    pub rarity: String,
+    pub level_req: u32,
+    pub armor: u32,
+    pub component_id: Option<String>,
+    pub component_name: Option<String>,
+    pub augment_id: Option<String>,
+    pub augment_name: Option<String>,
+    pub icon_data_url: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -86,38 +104,53 @@ pub struct CalculatedBuild {
     pub effective_skills: Vec<EffectiveSkillRank>,
     pub pet_bonuses: BTreeMap<String, f32>,
     pub unsupported_modifiers: Vec<String>,
+    #[serde(default)]
+    pub equipped_summaries: BTreeMap<String, BuildSlotSummary>,
 }
 
 impl BuildInput {
     pub fn from_character(save: &CharacterSave, db: &GameDatabase) -> Self {
         let draft = RespecDraft::from_character(save, db);
         let mut equipped_items = BTreeMap::new();
+        let mut slot_components = BTreeMap::new();
+        let mut slot_augments = BTreeMap::new();
+        let mut record_slot = |slot_name: &str, item: &EquippedItem| {
+            if item.base.item_id.is_empty() {
+                return;
+            }
+            equipped_items.insert(
+                slot_name.to_string(),
+                normalize_record_path(&item.base.item_id),
+            );
+            if !item.base.relic_id.is_empty() {
+                slot_components.insert(
+                    slot_name.to_string(),
+                    normalize_record_path(&item.base.relic_id),
+                );
+            }
+            if !item.base.enchantment_id.is_empty() {
+                slot_augments.insert(
+                    slot_name.to_string(),
+                    normalize_record_path(&item.base.enchantment_id),
+                );
+            }
+        };
         if let Some(eq) = &save.inventory.equipment {
             for (idx, slot_name) in EQUIP_SLOT_NAMES[..12].iter().enumerate() {
-                if let Some(item) = eq.equipment.get(idx)
-                    && !item.base.item_id.is_empty()
-                {
-                    equipped_items.insert(
-                        (*slot_name).to_string(),
-                        normalize_record_path(&item.base.item_id),
-                    );
+                if let Some(item) = eq.equipment.get(idx) {
+                    record_slot(slot_name, item);
                 }
             }
-            if let Some(main_hand) = eq.weapon1.first()
-                && !main_hand.base.item_id.is_empty()
-            {
-                equipped_items.insert(
-                    "Main Hand".to_string(),
-                    normalize_record_path(&main_hand.base.item_id),
-                );
+            let weapons = if eq.use_alternate != 0 {
+                &eq.weapon2
+            } else {
+                &eq.weapon1
+            };
+            if let Some(main_hand) = weapons.first() {
+                record_slot("Main Hand", main_hand);
             }
-            if let Some(off_hand) = eq.weapon1.get(1)
-                && !off_hand.base.item_id.is_empty()
-            {
-                equipped_items.insert(
-                    "Off Hand".to_string(),
-                    normalize_record_path(&off_hand.base.item_id),
-                );
+            if let Some(off_hand) = weapons.get(1) {
+                record_slot("Off Hand", off_hand);
             }
         }
 
@@ -132,6 +165,8 @@ impl BuildInput {
             difficulty,
             draft,
             equipped_items,
+            slot_components,
+            slot_augments,
         }
     }
 }
@@ -140,6 +175,15 @@ pub fn calculate_build(
     input: &BuildInput,
     game_db: &GameDatabase,
     ref_db: &ReferenceDatabase,
+) -> CalculatedBuild {
+    calculate_build_with_icons(input, game_db, ref_db, None)
+}
+
+pub fn calculate_build_with_icons(
+    input: &BuildInput,
+    game_db: &GameDatabase,
+    ref_db: &ReferenceDatabase,
+    game_dir: Option<&Path>,
 ) -> CalculatedBuild {
     let step = game_db.attribute_points_per_click as i32;
     let mut physique = game_db.base_physique as i32 + input.draft.physique_points as i32 * step;
@@ -184,12 +228,7 @@ pub fn calculate_build(
         }
     }
 
-    for (slot, item_id) in &input.equipped_items {
-        let Some(item) = ref_db.find_item(item_id) else {
-            unsupported_set.insert(format!("Equipped item in {slot} not found in local Item DB ({item_id})"));
-            continue;
-        };
-        let st = &item.stats;
+    let mut apply_stat_block = |label: &str, st: &StatBlock| {
         total_armor += st.armor;
         physique += st.physique;
         cunning += st.cunning;
@@ -230,7 +269,82 @@ pub fn calculate_build(
             *plus_skill.entry(k.clone()).or_insert(0) += v;
         }
         for u in &st.unsupported_modifiers {
-            unsupported_set.insert(format!("{}: {u}", item.name));
+            unsupported_set.insert(format!("{label}: {u}"));
+        }
+    };
+
+    let mut wanted_bitmaps = HashSet::new();
+    for item_id in input.equipped_items.values() {
+        if let Some(item) = ref_db.find_item(item_id)
+            && let Some(ref bmp) = item.bitmap_path
+        {
+            wanted_bitmaps.insert(bmp.clone());
+        }
+    }
+    let icon_map = game_dir
+        .map(|d| load_tex_icons_as_data_urls(d, &ITEM_ARC_LAYERS, &wanted_bitmaps))
+        .unwrap_or_default();
+
+    let mut equipped_summaries = BTreeMap::new();
+    let mut missing_notes = Vec::new();
+    for (slot, item_id) in &input.equipped_items {
+        let Some(item) = ref_db.find_item(item_id) else {
+            missing_notes.push(format!(
+                "Equipped item in {slot} not found in local Item DB ({item_id})"
+            ));
+            continue;
+        };
+        apply_stat_block(&item.name, &item.stats);
+
+        let comp_entry = input
+            .slot_components
+            .get(slot)
+            .and_then(|cid| ref_db.find_item(cid));
+        if let Some(c) = comp_entry {
+            apply_stat_block(&c.name, &c.stats);
+        }
+
+        let aug_entry = input
+            .slot_augments
+            .get(slot)
+            .and_then(|aid| ref_db.find_item(aid));
+        if let Some(a) = aug_entry {
+            apply_stat_block(&a.name, &a.stats);
+        }
+
+        let icon_data_url = item
+            .bitmap_path
+            .as_ref()
+            .and_then(|bmp| icon_map.get(bmp).cloned());
+        equipped_summaries.insert(
+            slot.clone(),
+            BuildSlotSummary {
+                item_id: item.id.clone(),
+                name: item.name.clone(),
+                rarity: item.rarity.clone(),
+                level_req: item.level_req,
+                armor: item.stats.armor,
+                component_id: comp_entry.map(|c| c.id.clone()),
+                component_name: comp_entry.map(|c| c.name.clone()),
+                augment_id: aug_entry.map(|a| a.id.clone()),
+                augment_name: aug_entry.map(|a| a.name.clone()),
+                icon_data_url,
+            },
+        );
+    }
+    drop(apply_stat_block);
+    unsupported_set.extend(missing_notes);
+
+    let cunning_dmg = (cunning as f32 * 0.416).round();
+    if cunning_dmg > 0.0 {
+        for k in ["Physical", "Pierce", "Bleeding"] {
+            *damage_bonuses_pct.entry(k.to_string()).or_insert(0.0) += cunning_dmg;
+        }
+    }
+    let spirit_dmg = (spirit as f32 * 0.47).round();
+    if spirit_dmg > 0.0 {
+        for k in ["Fire", "Cold", "Lightning", "Acid", "Vitality", "Aether", "Chaos"] {
+            *damage_bonuses_pct.entry(k.to_string()).or_insert(0.0) += spirit_dmg;
         }
     }
 
@@ -341,7 +455,246 @@ pub fn calculate_build(
         effective_skills,
         pet_bonuses,
         unsupported_modifiers: unsupported_set.into_iter().collect(),
+        equipped_summaries,
     }
+}
+
+pub const BUILD_SHARE_PREFIX: &str = "GDT1:";
+const MAX_DECOMPRESSED_BUILD_BYTES: usize = 512 * 1024;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SharedBuild {
+    pub title: String,
+    pub input: BuildInput,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct CompactBuildV1 {
+    t: String,
+    l: u32,
+    d: u8,
+    m: Vec<u32>,
+    a: [u32; 3],
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    s: BTreeMap<String, u32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    v: Vec<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    e: BTreeMap<u8, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    c: BTreeMap<u8, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    g: BTreeMap<u8, String>,
+}
+
+fn shorten_dbr(path: &str, expected_prefix: &str) -> String {
+    let norm = normalize_record_path(path);
+    let no_ext = norm.strip_suffix(".dbr").unwrap_or(&norm);
+    if let Some(rest) = no_ext.strip_prefix(expected_prefix) {
+        rest.to_string()
+    } else {
+        format!("!{norm}")
+    }
+}
+
+fn expand_dbr(short: &str, expected_prefix: &str) -> String {
+    if let Some(raw) = short.strip_prefix('!') {
+        normalize_record_path(raw)
+    } else {
+        format!("{expected_prefix}{short}.dbr")
+    }
+}
+
+fn slot_to_index(slot: &str) -> Option<u8> {
+    EQUIP_SLOT_NAMES
+        .iter()
+        .position(|&s| s == slot)
+        .map(|i| i as u8)
+}
+
+pub fn encode_build_share_code(shared: &SharedBuild) -> crate::error::Result<String> {
+    use base64::Engine;
+    use flate2::Compression;
+    use flate2::write::ZlibEncoder;
+    use std::io::Write;
+
+    let d = match shared.input.difficulty {
+        Difficulty::Normal => 0,
+        Difficulty::Elite => 1,
+        Difficulty::Ultimate => 2,
+    };
+    let s: BTreeMap<String, u32> = shared
+        .input
+        .draft
+        .skill_ranks
+        .iter()
+        .filter(|(_, r)| **r > 0)
+        .map(|(k, &v)| (shorten_dbr(k, "records/skills/"), v))
+        .collect();
+    let v: Vec<String> = shared
+        .input
+        .draft
+        .devotion_stars
+        .iter()
+        .map(|id| shorten_dbr(id, "records/skills/devotion/"))
+        .collect();
+
+    let mut e = BTreeMap::new();
+    for (slot, id) in &shared.input.equipped_items {
+        if let Some(idx) = slot_to_index(slot)
+            && !id.is_empty()
+        {
+            e.insert(idx, shorten_dbr(id, "records/items/"));
+        }
+    }
+    let mut c = BTreeMap::new();
+    for (slot, id) in &shared.input.slot_components {
+        if let Some(idx) = slot_to_index(slot)
+            && !id.is_empty()
+        {
+            c.insert(idx, shorten_dbr(id, "records/items/"));
+        }
+    }
+    let mut g = BTreeMap::new();
+    for (slot, id) in &shared.input.slot_augments {
+        if let Some(idx) = slot_to_index(slot)
+            && !id.is_empty()
+        {
+            g.insert(idx, shorten_dbr(id, "records/items/"));
+        }
+    }
+
+    let compact = CompactBuildV1 {
+        t: shared.title.trim().chars().take(80).collect(),
+        l: shared.input.level.clamp(1, 100),
+        d,
+        m: shared.input.draft.selected_masteries.clone(),
+        a: [
+            shared.input.draft.physique_points,
+            shared.input.draft.cunning_points,
+            shared.input.draft.spirit_points,
+        ],
+        s,
+        v,
+        e,
+        c,
+        g,
+    };
+
+    let json = serde_json::to_vec(&compact)
+        .map_err(|err| crate::error::GdError::ValidationFailed(err.to_string()))?;
+    let mut encoder = ZlibEncoder::new(Vec::new(), Compression::best());
+    encoder.write_all(&json)?;
+    let compressed = encoder.finish()?;
+    let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(&compressed);
+    Ok(format!("{BUILD_SHARE_PREFIX}{b64}"))
+}
+
+pub fn decode_build_share_code(raw: &str) -> crate::error::Result<SharedBuild> {
+    use base64::Engine;
+    use flate2::read::ZlibDecoder;
+    use std::io::Read;
+
+    let cleaned: String = raw.chars().filter(|c| !c.is_whitespace()).collect();
+    let payload = cleaned
+        .strip_prefix(BUILD_SHARE_PREFIX)
+        .ok_or_else(|| {
+            crate::error::GdError::ValidationFailed(
+                "Invalid build code: expected a code starting with 'GDT1:'.".to_string(),
+            )
+        })?;
+    let trimmed_pad = payload.trim_end_matches('=');
+    let compressed = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(trimmed_pad)
+        .map_err(|_| {
+            crate::error::GdError::ValidationFailed(
+                "Invalid or truncated build code (base64 decode failed).".to_string(),
+            )
+        })?;
+
+    let mut decoder = ZlibDecoder::new(compressed.as_slice());
+    let mut json = Vec::new();
+    decoder
+        .by_ref()
+        .take((MAX_DECOMPRESSED_BUILD_BYTES + 1) as u64)
+        .read_to_end(&mut json)
+        .map_err(|_| {
+            crate::error::GdError::ValidationFailed(
+                "Invalid or corrupted build code (checksum/decompression failed).".to_string(),
+            )
+        })?;
+    if json.len() > MAX_DECOMPRESSED_BUILD_BYTES {
+        return Err(crate::error::GdError::ValidationFailed(
+            "Build code exceeds maximum allowed size.".to_string(),
+        ));
+    }
+
+    let compact: CompactBuildV1 = serde_json::from_slice(&json).map_err(|_| {
+        crate::error::GdError::ValidationFailed("Malformed build code payload.".to_string())
+    })?;
+
+    let difficulty = match compact.d {
+        0 => Difficulty::Normal,
+        1 => Difficulty::Elite,
+        _ => Difficulty::Ultimate,
+    };
+    let skill_ranks: BTreeMap<String, u32> = compact
+        .s
+        .into_iter()
+        .filter(|(_, r)| *r > 0)
+        .map(|(k, r)| (expand_dbr(&k, "records/skills/"), r))
+        .collect();
+    let devotion_stars: BTreeSet<String> = compact
+        .v
+        .into_iter()
+        .map(|id| expand_dbr(&id, "records/skills/devotion/"))
+        .collect();
+
+    let mut equipped_items = BTreeMap::new();
+    for (idx, short) in compact.e {
+        if let Some(&slot) = EQUIP_SLOT_NAMES.get(idx as usize) {
+            equipped_items.insert(slot.to_string(), expand_dbr(&short, "records/items/"));
+        }
+    }
+    let mut slot_components = BTreeMap::new();
+    for (idx, short) in compact.c {
+        if let Some(&slot) = EQUIP_SLOT_NAMES.get(idx as usize) {
+            slot_components.insert(slot.to_string(), expand_dbr(&short, "records/items/"));
+        }
+    }
+    let mut slot_augments = BTreeMap::new();
+    for (idx, short) in compact.g {
+        if let Some(&slot) = EQUIP_SLOT_NAMES.get(idx as usize) {
+            slot_augments.insert(slot.to_string(), expand_dbr(&short, "records/items/"));
+        }
+    }
+
+    let mut selected_masteries = compact.m;
+    selected_masteries.sort_unstable();
+    selected_masteries.dedup();
+
+    Ok(SharedBuild {
+        title: if compact.t.trim().is_empty() {
+            "Imported Build".to_string()
+        } else {
+            compact.t
+        },
+        input: BuildInput {
+            level: compact.l.clamp(1, 100),
+            difficulty,
+            draft: RespecDraft {
+                selected_masteries,
+                skill_ranks,
+                devotion_stars,
+                physique_points: compact.a[0],
+                cunning_points: compact.a[1],
+                spirit_points: compact.a[2],
+            },
+            equipped_items,
+            slot_components,
+            slot_augments,
+        },
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

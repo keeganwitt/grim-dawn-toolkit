@@ -8,8 +8,9 @@ use gd_core::backup::{
     BackupEntry, BackupManager, DEFAULT_BACKUP_RETENTION, is_grim_dawn_running,
 };
 use gd_core::calc::{
-    BuildInput, CalculatedBuild, CharacterEquipmentOverview, build_character_equipment_overview,
-    calculate_build,
+    BuildInput, CalculatedBuild, CharacterEquipmentOverview, SharedBuild,
+    build_character_equipment_overview, calculate_build_with_icons, decode_build_share_code,
+    encode_build_share_code,
 };
 use gd_core::discovery::{
     CharacterSummary, SaveRootCandidate, SaveSourceKind, detect_game_install_dirs,
@@ -22,14 +23,18 @@ use gd_core::inventory::{
     craft_item_into_container, discover_shared_stashes, query_affixes, remove_item_from_container,
     transfer_item_between_containers,
 };
-use gd_core::mesh::{CharacterRenderScene, build_character_render_scene_with_options};
+use gd_core::mesh::{
+    CharacterRenderScene, build_character_render_scene_with_options, build_speculative_render_scene,
+};
 use gd_core::music::{MusicTrack, export_music_track, extract_music_track_bytes, list_music_tracks};
 use gd_core::transmog::{
     TransmogQueryResult, apply_transmogs_with_backup, load_unlocked_transmutes_for_character,
     query_transmog_catalog,
 };
 use gd_core::reference::{ItemEntry, MonsterEntry, PetEntry, ReferenceDatabase, SrShardScale};
-use gd_core::respec::{RespecDraft, RespecPreview, apply_respec_to_save, validate_respec};
+use gd_core::respec::{
+    RespecDraft, RespecPreview, apply_respec_to_save, validate_respec, validate_speculative_draft,
+};
 use gd_core::save::CharacterSave;
 use gd_core::worldmap::{ShrineStatusRow, WorldMapPayload, build_shrine_checklist, load_world_map};
 use serde::{Deserialize, Serialize};
@@ -654,6 +659,31 @@ fn get_character_build_input(state: State<'_, AppState>) -> Result<BuildInput, S
 }
 
 #[tauri::command]
+fn encode_build_code(title: String, input: BuildInput) -> Result<String, String> {
+    encode_build_share_code(&SharedBuild { title, input }).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn decode_build_code(code: String) -> Result<SharedBuild, String> {
+    decode_build_share_code(&code).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn preview_speculative_build(
+    level: u32,
+    draft: RespecDraft,
+    state: State<'_, AppState>,
+) -> Result<RespecPreview, String> {
+    let db = state
+        .db
+        .lock()
+        .unwrap()
+        .clone()
+        .ok_or_else(|| "Game database not loaded.".to_string())?;
+    Ok(validate_speculative_draft(level, &draft, &db))
+}
+
+#[tauri::command]
 async fn calculate_build_sheet(
     app: AppHandle,
     input: BuildInput,
@@ -666,7 +696,17 @@ async fn calculate_build_sheet(
         .clone()
         .ok_or_else(|| "Game database not loaded.".to_string())?;
     let ref_db = ensure_ref_db(&app, state.inner()).await?;
-    Ok(calculate_build(&input, &db, &ref_db))
+    let game_dir = state.game_dir.lock().unwrap().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        Ok(calculate_build_with_icons(
+            &input,
+            &db,
+            &ref_db,
+            game_dir.as_deref(),
+        ))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -732,6 +772,26 @@ async fn get_character_render_scene(
             transmute_overrides.as_ref(),
         )
         .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn get_speculative_render_scene(
+    is_male: bool,
+    equipped_items: BTreeMap<String, String>,
+    state: State<'_, AppState>,
+) -> Result<CharacterRenderScene, String> {
+    let game_dir = state
+        .game_dir
+        .lock()
+        .unwrap()
+        .clone()
+        .ok_or_else(|| "Select a Grim Dawn install folder first.".to_string())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        build_speculative_render_scene(is_male, &equipped_items, &game_dir)
+            .map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1192,9 +1252,13 @@ fn main() {
             get_shrine_checklist,
             get_world_map,
             get_character_build_input,
+            encode_build_code,
+            decode_build_code,
+            preview_speculative_build,
             calculate_build_sheet,
             get_character_equipment,
             get_character_render_scene,
+            get_speculative_render_scene,
             query_transmogs,
             apply_transmogs,
             get_character_inventory,

@@ -345,6 +345,26 @@ export interface BuildInput {
   difficulty: Difficulty;
   draft: RespecDraft;
   equipped_items: Record<string, string>;
+  slot_components?: Record<string, string>;
+  slot_augments?: Record<string, string>;
+}
+
+export interface SharedBuild {
+  title: string;
+  input: BuildInput;
+}
+
+export interface BuildSlotSummary {
+  item_id: string;
+  name: string;
+  rarity: string;
+  level_req: number;
+  armor: number;
+  component_id: string | null;
+  component_name: string | null;
+  augment_id: string | null;
+  augment_name: string | null;
+  icon_data_url: string | null;
 }
 
 export interface ResistanceSummary {
@@ -387,6 +407,7 @@ export interface CalculatedBuild {
   effective_skills: EffectiveSkillRank[];
   pet_bonuses: Record<string, number>;
   unsupported_modifiers: string[];
+  equipped_summaries?: Record<string, BuildSlotSummary>;
 }
 
 export interface EquippedSlotView {

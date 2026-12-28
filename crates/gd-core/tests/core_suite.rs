@@ -1166,3 +1166,138 @@ fn transmog_apply_and_real_transmutes_parse() {
         }
     }
 }
+
+#[test]
+fn speculative_build_planner_budgets_and_component_stats() {
+    use gd_core::calc::{BuildInput, Difficulty, calculate_build};
+    use gd_core::reference::{ItemEntry, ReferenceDatabase, StatBlock};
+    use gd_core::respec::validate_speculative_draft;
+
+    let db = synthetic_db();
+    let draft = RespecDraft {
+        selected_masteries: vec![1, 2],
+        skill_ranks: BTreeMap::from([
+            ("records/skills/playerclass01/_classtraining_class01.dbr".into(), 50),
+            ("records/skills/playerclass01/cadence1.dbr".into(), 16),
+            ("records/skills/playerclass01/cadence2.dbr".into(), 12),
+        ]),
+        devotion_stars: BTreeSet::from(["records/skills/devotion/crossroads_chaos.dbr".into()]),
+        physique_points: 60,
+        cunning_points: 30,
+        spirit_points: 17,
+    };
+
+    let preview = validate_speculative_draft(100, &draft, &db);
+    assert!(preview.valid, "issues: {:?}", preview.issues);
+    assert_eq!(preview.budgets.earned_skill_points, 248);
+    assert_eq!(preview.budgets.earned_attribute_points, 107);
+    assert_eq!(preview.budgets.available_attribute_points, 0);
+    assert_eq!(preview.budgets.earned_devotion_points, 55);
+    assert_eq!(preview.diff.class_name_after, "Commando");
+
+    let mut head_stats = StatBlock {
+        armor: 900,
+        ..StatBlock::default()
+    };
+    head_stats.resistances.insert("Fire".into(), 30);
+
+    let mut comp_stats = StatBlock {
+        armor: 100,
+        ..StatBlock::default()
+    };
+    comp_stats.resistances.insert("Fire".into(), 20);
+    comp_stats.damage_bonuses_pct.insert("Fire".into(), 25.0);
+
+    let mut aug_stats = StatBlock::default();
+    aug_stats.resistances.insert("Fire".into(), 15);
+
+    let ref_db = ReferenceDatabase {
+        schema_version: 2,
+        fingerprint: "test".into(),
+        items: vec![
+            ItemEntry {
+                id: "records/items/gearhead/test_helm.dbr".into(),
+                name: "Test Helm".into(),
+                slot: "Head".into(),
+                rarity: "Legendary".into(),
+                level_req: 94,
+                physique_req: 0,
+                cunning_req: 0,
+                spirit_req: 0,
+                set_id: None,
+                set_name: None,
+                granted_skill: None,
+                description: String::new(),
+                bitmap_path: None,
+                stats: head_stats,
+            },
+            ItemEntry {
+                id: "records/items/materia/test_comp.dbr".into(),
+                name: "Test Component".into(),
+                slot: "Component".into(),
+                rarity: "Common".into(),
+                level_req: 1,
+                physique_req: 0,
+                cunning_req: 0,
+                spirit_req: 0,
+                set_id: None,
+                set_name: None,
+                granted_skill: None,
+                description: String::new(),
+                bitmap_path: None,
+                stats: comp_stats,
+            },
+            ItemEntry {
+                id: "records/items/enchantments/test_aug.dbr".into(),
+                name: "Test Augment".into(),
+                slot: "Augment".into(),
+                rarity: "Rare".into(),
+                level_req: 70,
+                physique_req: 0,
+                cunning_req: 0,
+                spirit_req: 0,
+                set_id: None,
+                set_name: None,
+                granted_skill: None,
+                description: String::new(),
+                bitmap_path: None,
+                stats: aug_stats,
+            },
+        ],
+        monsters: vec![],
+        sr_monsters: vec![],
+        sr_scaling: vec![],
+        pets: vec![],
+        shrines: vec![],
+        affix_names: BTreeMap::new(),
+    };
+
+    let input = BuildInput {
+        level: 100,
+        difficulty: Difficulty::Ultimate,
+        draft,
+        equipped_items: BTreeMap::from([("Head".into(), "records/items/gearhead/test_helm.dbr".into())]),
+        slot_components: BTreeMap::from([("Head".into(), "records/items/materia/test_comp.dbr".into())]),
+        slot_augments: BTreeMap::from([("Head".into(), "records/items/enchantments/test_aug.dbr".into())]),
+    };
+
+    let sheet = calculate_build(&input, &db, &ref_db);
+    assert_eq!(sheet.total_armor, 1000);
+    let fire = sheet.resistances.iter().find(|r| r.name == "Fire").unwrap();
+    // 30 (helm) + 20 (comp) + 15 (aug) - 50 (Ultimate penalty) = 15%
+    assert_eq!(fire.effective, 15);
+    assert_eq!(sheet.equipped_summaries["Head"].component_name.as_deref(), Some("Test Component"));
+    assert_eq!(sheet.equipped_summaries["Head"].augment_name.as_deref(), Some("Test Augment"));
+
+    let shared = gd_core::calc::SharedBuild {
+        title: "Fire Commando".into(),
+        input: input.clone(),
+    };
+    let code = gd_core::calc::encode_build_share_code(&shared).expect("encode share code");
+    assert!(code.starts_with("GDT1:"));
+    let wrapped = format!("  {}\n  {} ", &code[..20], &code[20..]);
+    let decoded = gd_core::calc::decode_build_share_code(&wrapped).expect("decode wrapped share code");
+    assert_eq!(decoded, shared);
+    assert!(gd_core::calc::decode_build_share_code("GDT1:not_valid_zlib!!!").is_err());
+    println!("Build share code round-trip OK ({} chars): {}", code.len(), code);
+}

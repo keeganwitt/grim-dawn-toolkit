@@ -564,6 +564,7 @@ export default function App() {
 
           {!booting && section === "calc" && (
             <BuildCalculatorPanel
+              database={database}
               loadedCharacterName={loaded?.summary.name ?? null}
               currentDraft={draft}
             />

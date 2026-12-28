@@ -23,6 +23,7 @@ import type {
   RespecDraft,
   RespecPreview,
   SaveSourceKind,
+  SharedBuild,
   SharedStashCandidate,
   SharedStashView,
   ShrineStatusRow,
@@ -97,6 +98,14 @@ export const api = {
 
   getCharacterBuildInput: () => invoke<BuildInput>("get_character_build_input"),
 
+  encodeBuildCode: (title: string, input: BuildInput) =>
+    invoke<string>("encode_build_code", { title, input }),
+
+  decodeBuildCode: (code: string) => invoke<SharedBuild>("decode_build_code", { code }),
+
+  previewSpeculativeBuild: (level: number, draft: RespecDraft) =>
+    invoke<RespecPreview>("preview_speculative_build", { level, draft }),
+
   calculateBuildSheet: (input: BuildInput) =>
     invoke<CalculatedBuild>("calculate_build_sheet", { input }),
 
@@ -109,6 +118,12 @@ export const api = {
     invoke<CharacterRenderScene>("get_character_render_scene", {
       weaponSet: weaponSet ?? null,
       transmuteOverrides: transmuteOverrides ?? null,
+    }),
+
+  getSpeculativeRenderScene: (isMale: boolean, equippedItems: Record<string, string>) =>
+    invoke<CharacterRenderScene>("get_speculative_render_scene", {
+      isMale,
+      equippedItems,
     }),
 
   queryTransmogs: (params: {

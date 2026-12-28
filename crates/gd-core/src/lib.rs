@@ -19,8 +19,10 @@ pub use backup::{
     BackupEntry, BackupManager, DEFAULT_BACKUP_RETENTION, is_grim_dawn_running,
 };
 pub use calc::{
-    BuildInput, CalculatedBuild, CharacterEquipmentOverview, Difficulty, EffectiveSkillRank,
-    EquippedSlotView, ResistanceSummary, build_character_equipment_overview, calculate_build,
+    BUILD_SHARE_PREFIX, BuildInput, BuildSlotSummary, CalculatedBuild, CharacterEquipmentOverview,
+    Difficulty, EffectiveSkillRank, EquippedSlotView, ResistanceSummary, SharedBuild,
+    build_character_equipment_overview, calculate_build, calculate_build_with_icons,
+    decode_build_share_code, encode_build_share_code,
 };
 pub use discovery::{
     CharacterSummary, SaveRootCandidate, SaveSourceKind, detect_game_install_dirs,
@@ -38,7 +40,7 @@ pub use inventory::{
 pub use mesh::{
     CharacterRenderScene, RenderMeshPart, build_character_render_scene,
     build_character_render_scene_with_options, build_character_render_scene_with_weapon_set,
-    parse_msh,
+    build_speculative_render_scene, parse_msh,
 };
 pub use music::{MusicTrack, export_music_track, extract_music_track_bytes, list_music_tracks};
 pub use transmog::{
@@ -50,7 +52,8 @@ pub use reference::{
 };
 pub use respec::{
     PointBudgets, RespecDiff, RespecDraft, RespecPreview, SkillChange, ValidationIssue,
-    apply_respec_to_save, validate_respec,
+    apply_respec_to_save, speculative_budgets_for_level, validate_respec,
+    validate_speculative_draft,
 };
 pub use save::{CharacterSave, SharedStash};
 pub use worldmap::{
