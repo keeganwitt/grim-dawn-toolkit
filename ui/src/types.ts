@@ -17,6 +17,9 @@ export interface CharacterSummary {
   class_id: string;
   hardcore: boolean;
   expansion_status: number;
+  file_version?: number;
+  save_format_label?: string;
+  block_versions?: string;
   sha256: string;
   parse_error?: string | null;
 }

@@ -21,6 +21,8 @@ interface CharacterGearPanelProps {
   database: GameDatabase | null;
   masteryIndices: number[];
   characterSha: string;
+  saveFormatLabel?: string;
+  blockVersions?: string;
   renaming: boolean;
   gameRunning: boolean;
   onRename: (newName: string) => Promise<void>;
@@ -106,6 +108,8 @@ export function CharacterGearPanel({
   database,
   masteryIndices,
   characterSha,
+  saveFormatLabel,
+  blockVersions,
   renaming,
   gameRunning,
   onRename,
@@ -359,6 +363,18 @@ export function CharacterGearPanel({
                     <span>
                       Level {overview.level} {overview.class_name}
                     </span>
+                    {saveFormatLabel && (
+                      <span
+                        className="badge"
+                        title={
+                          blockVersions
+                            ? `Save file versions: ${blockVersions}`
+                            : `Save format: ${saveFormatLabel}`
+                        }
+                      >
+                        Save {saveFormatLabel}
+                      </span>
+                    )}
                     {overview.hardcore && <span className="badge err">Hardcore</span>}
                   </div>
                 </>

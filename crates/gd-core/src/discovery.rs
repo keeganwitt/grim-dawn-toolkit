@@ -33,6 +33,12 @@ pub struct CharacterSummary {
     pub class_id: String,
     pub hardcore: bool,
     pub expansion_status: u8,
+    #[serde(default)]
+    pub file_version: u32,
+    #[serde(default)]
+    pub save_format_label: String,
+    #[serde(default)]
+    pub block_versions: String,
     pub sha256: String,
     #[serde(default)]
     pub parse_error: Option<String>,
@@ -231,11 +237,30 @@ fn inspect_character_or_unreadable(path: &Path, source_kind: SaveSourceKind) -> 
                 class_id: String::new(),
                 hardcore: false,
                 expansion_status: 0,
+                file_version: 0,
+                save_format_label: String::new(),
+                block_versions: String::new(),
                 sha256,
                 parse_error: Some(err.to_string()),
             }
         }
     }
+}
+
+fn format_save_version_label(save: &CharacterSave) -> String {
+    let era = if save.header.expansion_status >= 7
+        || save.inventory.version >= 11
+        || save.stats.version >= 12
+    {
+        "FoA"
+    } else if save.header.expansion_status >= 3 || save.version >= 8 {
+        "FG"
+    } else if save.header.expansion_status >= 1 || save.version == 7 {
+        "AoM"
+    } else {
+        "Vanilla"
+    };
+    format!("v{} · {era}", save.version)
 }
 
 pub fn inspect_character_file(path: &Path, source_kind: SaveSourceKind) -> Result<CharacterSummary> {
@@ -247,6 +272,17 @@ pub fn inspect_character_file(path: &Path, source_kind: SaveSourceKind) -> Resul
         .and_then(|p| p.file_name())
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_else(|| save.header.name.clone());
+    let save_format_label = format_save_version_label(&save);
+    let block_versions = format!(
+        "v{} · inv {} · stash {} · skills {} · ui {} · stats {} · exp {}",
+        save.version,
+        save.inventory.version,
+        save.stash.version,
+        save.skills.version,
+        save.ui.version,
+        save.stats.version,
+        save.header.expansion_status
+    );
     Ok(CharacterSummary {
         id: path.to_string_lossy().into_owned(),
         folder_name,
@@ -257,6 +293,9 @@ pub fn inspect_character_file(path: &Path, source_kind: SaveSourceKind) -> Resul
         class_id: save.header.class_id,
         hardcore: save.header.hardcore != 0,
         expansion_status: save.header.expansion_status,
+        file_version: save.version,
+        save_format_label,
+        block_versions,
         sha256,
         parse_error: None,
     })

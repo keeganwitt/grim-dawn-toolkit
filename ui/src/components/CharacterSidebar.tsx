@@ -190,6 +190,14 @@ export function CharacterSidebar({
                         <span>
                           Lv {ch.level} · {resolveClassName(ch.class_id)}
                         </span>
+                        {ch.save_format_label && (
+                          <span
+                            className="badge"
+                            title={ch.block_versions || ch.save_format_label}
+                          >
+                            {ch.save_format_label}
+                          </span>
+                        )}
                         {ch.hardcore && <span className="badge err">HC</span>}
                       </>
                     )}

@@ -732,6 +732,8 @@ export default function App() {
                     database={database}
                     masteryIndices={draft.selected_masteries}
                     characterSha={loaded.summary.sha256}
+                    saveFormatLabel={loaded.summary.save_format_label}
+                    blockVersions={loaded.summary.block_versions}
                     renaming={renaming}
                     gameRunning={gameRunning}
                     onRename={handleRename}
