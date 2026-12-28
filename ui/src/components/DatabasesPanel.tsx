@@ -258,7 +258,35 @@ export function DatabasesPanel() {
                     }}
                     onClick={() => setSelectedItem(item)}
                   >
-                    <td>{item.name}</td>
+                    <td>
+                      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                        {item.icon_data_url ? (
+                          <img
+                            src={item.icon_data_url}
+                            alt=""
+                            style={{
+                              width: 26,
+                              height: 26,
+                              objectFit: "contain",
+                              background: "#101218",
+                              borderRadius: 4,
+                              flexShrink: 0,
+                            }}
+                          />
+                        ) : (
+                          <div
+                            style={{
+                              width: 26,
+                              height: 26,
+                              borderRadius: 4,
+                              background: "#101218",
+                              flexShrink: 0,
+                            }}
+                          />
+                        )}
+                        <span>{item.name}</span>
+                      </div>
+                    </td>
                     <td>{item.slot}</td>
                     <td>{item.rarity}</td>
                     <td>{item.level_req}</td>
@@ -337,12 +365,34 @@ export function DatabasesPanel() {
         <div className="inspector-card">
           {tab === "items" && selectedItem && (
             <>
-              <h3>{selectedItem.name}</h3>
-              <div className="badge-row">
-                <span className="badge gold">{selectedItem.rarity}</span>
-                <span className="badge">{selectedItem.slot}</span>
-                <span className="badge">Lv {selectedItem.level_req}</span>
-                {selectedItem.set_name && <span className="badge ok">Set: {selectedItem.set_name}</span>}
+              <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                {selectedItem.icon_data_url && (
+                  <img
+                    src={selectedItem.icon_data_url}
+                    alt={selectedItem.name}
+                    style={{
+                      width: 64,
+                      height: 64,
+                      objectFit: "contain",
+                      background: "#101218",
+                      border: "1px solid var(--border)",
+                      borderRadius: 6,
+                      padding: 4,
+                      flexShrink: 0,
+                    }}
+                  />
+                )}
+                <div style={{ minWidth: 0 }}>
+                  <h3 style={{ margin: 0 }}>{selectedItem.name}</h3>
+                  <div className="badge-row" style={{ marginTop: 6 }}>
+                    <span className="badge gold">{selectedItem.rarity}</span>
+                    <span className="badge">{selectedItem.slot}</span>
+                    <span className="badge">Lv {selectedItem.level_req}</span>
+                    {selectedItem.set_name && (
+                      <span className="badge ok">Set: {selectedItem.set_name}</span>
+                    )}
+                  </div>
+                </div>
               </div>
               {selectedItem.stats.armor > 0 && <div>Armor: {selectedItem.stats.armor}</div>}
               {selectedItem.stats.health !== 0 && <div>Health: +{selectedItem.stats.health}</div>}

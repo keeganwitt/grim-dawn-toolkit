@@ -206,7 +206,23 @@ export function CraftItemModal({
                   className={`craft-item-row ${active ? "active" : ""}`}
                   onClick={() => setSelectedItem(item)}
                 >
-                  <span style={{ fontWeight: 600 }}>{item.name}</span>
+                  <span style={{ display: "flex", alignItems: "center", gap: 8, fontWeight: 600 }}>
+                    {item.icon_data_url && (
+                      <img
+                        src={item.icon_data_url}
+                        alt=""
+                        style={{
+                          width: 24,
+                          height: 24,
+                          objectFit: "contain",
+                          background: "#101218",
+                          borderRadius: 4,
+                          flexShrink: 0,
+                        }}
+                      />
+                    )}
+                    <span>{item.name}</span>
+                  </span>
                   <span className="badge-row" style={{ marginTop: 0 }}>
                     <span className="badge">{item.slot}</span>
                     <span className="badge gold">{item.rarity}</span>

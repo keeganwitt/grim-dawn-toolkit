@@ -216,6 +216,7 @@ export interface ItemEntry {
   granted_skill: string | null;
   description: string;
   bitmap_path: string | null;
+  icon_data_url?: string | null;
   stats: StatBlock;
 }
 

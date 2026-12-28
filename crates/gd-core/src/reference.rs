@@ -11,7 +11,7 @@ use crate::error::Result;
 use crate::gamedata::normalize_record_path;
 use crate::shrine_uids::KNOWN_SHRINE_UIDS;
 
-const CACHE_SCHEMA_VERSION: u32 = 2;
+const CACHE_SCHEMA_VERSION: u32 = 4;
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct StatBlock {
@@ -53,6 +53,8 @@ pub struct ItemEntry {
     pub granted_skill: Option<String>,
     pub description: String,
     pub bitmap_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon_data_url: Option<String>,
     pub stats: StatBlock,
 }
 
@@ -248,15 +250,25 @@ fn build_reference_database(game_dir: &Path, fingerprint: String) -> Result<Refe
             if let Some(m) = parse_monster(id, rec, &tpl, &tags, false) {
                 monsters.push(m);
             }
-        } else if id.starts_with("records/skills/") {
+        } else if id.starts_with("records/skills/")
+            && !id.contains("/boss")
+            && !id.contains("/monster")
+            && !id.contains("/nonplayer")
+            && !id.contains("/enemies")
+        {
             for spawn_key in ["spawnObjects", "petSkillName"] {
                 for target in rec.all(spawn_key) {
                     if !target.is_empty() {
-                        let skill_name = resolve_tag(
-                            &tags,
-                            rec.first("skillDisplayName"),
-                            id.rsplit('/').next().unwrap_or(id),
-                        );
+                        let Some(raw_skill_tag) = rec
+                            .first("skillDisplayName")
+                            .filter(|s| !s.is_empty())
+                        else {
+                            continue;
+                        };
+                        let skill_name = resolve_tag(&tags, Some(raw_skill_tag), "");
+                        if is_internal_identifier(&skill_name) {
+                            continue;
+                        }
                         pet_candidates.push((
                             normalize_record_path(target),
                             id.clone(),
@@ -270,12 +282,9 @@ fn build_reference_database(game_dir: &Path, fingerprint: String) -> Result<Refe
         }
     }
 
-    let mut pets = Vec::new();
-    let mut seen_pets = HashMap::<String, usize>::new();
+    let mut pets: Vec<PetEntry> = Vec::new();
+    let mut seen_pets = HashMap::<(String, String), usize>::new();
     for (pet_id, skill_id, skill_name) in pet_candidates {
-        if seen_pets.contains_key(&pet_id) {
-            continue;
-        }
         let Some(pet_rec) = records.get(&pet_id) else {
             continue;
         };
@@ -286,12 +295,10 @@ fn build_reference_database(game_dir: &Path, fingerprint: String) -> Result<Refe
         if !(tpl.contains("pet") || tpl.contains("monster") || pet_rec.first("description").is_some()) {
             continue;
         }
-        let fallback = pet_id
-            .rsplit('/')
-            .next()
-            .unwrap_or(&pet_id)
-            .trim_end_matches(".dbr");
-        let name = resolve_tag(&tags, pet_rec.first("description"), fallback);
+        let name = resolve_tag(&tags, pet_rec.first("description"), "");
+        if is_internal_identifier(&name) {
+            continue;
+        }
         let scales_with_player = tpl.contains("petplayerscaling")
             || pet_rec.first("scaleWithPlayer").is_some_and(|v| v == "1")
             || pet_rec
@@ -299,23 +306,34 @@ fn build_reference_database(game_dir: &Path, fingerprint: String) -> Result<Refe
                 .is_some_and(|v| v.to_ascii_lowercase().contains("player"));
         let resistances = extract_resistances(pet_rec);
         let skills = extract_creature_skills(pet_rec, &records, &tags);
-
-        seen_pets.insert(pet_id.clone(), pets.len());
-        pets.push(PetEntry {
+        let base_health = pet_rec
+            .first_u32("characterLife")
+            .or_else(|| pet_rec.first_u32("life"))
+            .unwrap_or(0);
+        let entry = PetEntry {
             id: pet_id,
-            name,
+            name: name.clone(),
             source_skill_id: skill_id,
-            source_skill_name: skill_name,
+            source_skill_name: skill_name.clone(),
             scales_with_player,
-            base_health: pet_rec
-                .first_u32("characterLife")
-                .or_else(|| pet_rec.first_u32("life"))
-                .unwrap_or(0),
+            base_health,
             run_speed_pct: pet_rec.first_f32("characterRunSpeed").unwrap_or(100.0),
             attack_speed_pct: pet_rec.first_f32("characterAttackSpeed").unwrap_or(100.0),
             resistances,
             skills,
-        });
+        };
+        let dedupe_key = (name.to_ascii_lowercase(), skill_name.to_ascii_lowercase());
+        if let Some(&existing_idx) = seen_pets.get(&dedupe_key) {
+            if entry.base_health > pets[existing_idx].base_health
+                || (entry.base_health == pets[existing_idx].base_health
+                    && entry.skills.len() > pets[existing_idx].skills.len())
+            {
+                pets[existing_idx] = entry;
+            }
+        } else {
+            seen_pets.insert(dedupe_key, pets.len());
+            pets.push(entry);
+        }
     }
 
     let shrines = build_shrines(&shrine_records, &tags);
@@ -339,6 +357,20 @@ fn build_reference_database(game_dir: &Path, fingerprint: String) -> Result<Refe
     })
 }
 
+fn is_internal_identifier(s: &str) -> bool {
+    let t = s.trim();
+    if t.is_empty() {
+        return true;
+    }
+    if t.starts_with("tag") && !t.contains(' ') {
+        return true;
+    }
+    if !t.contains(' ') && (t.contains('_') || t.contains('/') || t.contains('\\') || t.ends_with(".dbr")) {
+        return true;
+    }
+    false
+}
+
 fn parse_item(
     id: &str,
     rec: &DbrRecord,
@@ -354,7 +386,7 @@ fn parse_item(
         .or_else(|| rec.first("description"))
         .filter(|s| !s.is_empty())?;
     let name = resolve_tag(tags, Some(name_tag), "");
-    if name.is_empty() || name == name_tag && name.starts_with("tag") {
+    if is_internal_identifier(&name) {
         return None;
     }
 
@@ -369,7 +401,12 @@ fn parse_item(
         .first("itemSkillName")
         .filter(|s| !s.is_empty())
         .map(normalize_record_path);
-    let description = resolve_tag(tags, rec.first("itemText"), "");
+    let raw_desc = resolve_tag(tags, rec.first("itemText"), "");
+    let description = if is_internal_identifier(&raw_desc) {
+        String::new()
+    } else {
+        raw_desc
+    };
     let bitmap_path = rec
         .first("bitmap")
         .or_else(|| rec.first("artifactBitmap"))
@@ -393,6 +430,7 @@ fn parse_item(
         granted_skill,
         description,
         bitmap_path,
+        icon_data_url: None,
         stats,
     })
 }
@@ -630,7 +668,7 @@ fn parse_monster(
         .or_else(|| rec.first("characterName"))
         .filter(|s| !s.is_empty())?;
     let name = resolve_tag(tags, Some(name_tag), "");
-    if name.is_empty() || (name == name_tag && name.starts_with("tag")) {
+    if is_internal_identifier(&name) {
         return None;
     }
 

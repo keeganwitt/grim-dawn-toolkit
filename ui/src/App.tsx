@@ -29,7 +29,16 @@ import type {
 } from "./types";
 
 type TopSection = "respec" | "collections" | "calc" | "map_shrines" | "databases";
-type RespecTab = "gear" | "transmog" | "inventory" | "factions" | "skills" | "attributes" | "devotions" | "history";
+type RespecTab =
+  | "gear"
+  | "transmog"
+  | "inventory"
+  | "factions"
+  | "skills"
+  | "attributes"
+  | "devotions"
+  | "shrines"
+  | "history";
 
 export default function App() {
   const [database, setDatabase] = useState<GameDatabase | null>(null);
@@ -60,6 +69,7 @@ export default function App() {
 
   const [section, setSection] = useState<TopSection>("respec");
   const [activeTab, setActiveTab] = useState<RespecTab>("skills");
+  const [mapFocusShrine, setMapFocusShrine] = useState<string | null>(null);
   const [reviewOpen, setReviewOpen] = useState(false);
   const [applying, setApplying] = useState(false);
   const [renaming, setRenaming] = useState(false);
@@ -203,6 +213,7 @@ export default function App() {
       setLoaded(payload);
       setDraft(payload.draft);
       setPreview(payload.preview);
+      setSection("respec");
       setActiveTab("skills");
     } catch (err) {
       const backups = await api.listBackupsForPath(summary.save_path).catch(() => []);
@@ -429,40 +440,56 @@ export default function App() {
 
       <main className="main-pane">
         <header className="topbar">
-          <div className="btn-row">
-            <button
-              className={section === "respec" ? "primary" : ""}
-              onClick={() => setSection("respec")}
-            >
-              Character Respec
-            </button>
-            <button
-              className={section === "collections" ? "primary" : ""}
-              onClick={() => setSection("collections")}
-            >
-              Blueprints &amp; Illusions
-            </button>
-            <button
-              className={section === "calc" ? "primary" : ""}
-              onClick={() => setSection("calc")}
-            >
-              Build Planner
-            </button>
-            <button
-              className={section === "map_shrines" ? "primary" : ""}
-              onClick={() => setSection("map_shrines")}
-            >
-              Shrines &amp; World Map
-            </button>
-            <button
-              className={section === "databases" ? "primary" : ""}
-              onClick={() => setSection("databases")}
-            >
-              Databases (Items / Monsters / SR / Pets)
-            </button>
+          <div className="topbar-nav-groups">
+            <div className="topbar-group">
+              <span className="topbar-group-label">Character</span>
+              <button
+                className={section === "respec" ? "primary" : ""}
+                onClick={() => setSection("respec")}
+                title="Edit the currently selected character's gear, skills, devotions, shrines, factions, and inventory"
+              >
+                {loaded ? `Character · ${loaded.summary.name}` : "Character Editor"}
+              </button>
+            </div>
+
+            <span className="topbar-divider" aria-hidden="true" />
+
+            <div className="topbar-group">
+              <span className="topbar-group-label">Global Tools</span>
+              <div className="btn-row" style={{ gap: 6 }}>
+                <button
+                  className={section === "calc" ? "primary" : ""}
+                  onClick={() => setSection("calc")}
+                  title="Plan speculative builds independently of any saved character"
+                >
+                  Build Planner
+                </button>
+                <button
+                  className={section === "map_shrines" ? "primary" : ""}
+                  onClick={() => setSection("map_shrines")}
+                  title="Interactive scrollable Cairn world map"
+                >
+                  World Map
+                </button>
+                <button
+                  className={section === "collections" ? "primary" : ""}
+                  onClick={() => setSection("collections")}
+                  title="Account-wide Softcore & Hardcore Blueprints and Illusions"
+                >
+                  Blueprints &amp; Illusions
+                </button>
+                <button
+                  className={section === "databases" ? "primary" : ""}
+                  onClick={() => setSection("databases")}
+                  title="Browse local Items, Monsters, Shattered Realm, and Pets"
+                >
+                  Database
+                </button>
+              </div>
+            </div>
           </div>
 
-          {loaded && preview && (
+          {section === "respec" && loaded && preview && (
             <div className="budget-strip">
               <span className="badge gold" style={{ gap: 6, padding: "3px 10px" }}>
                 <MasteryIcons
@@ -472,38 +499,34 @@ export default function App() {
                   size={20}
                 />
                 <span>
-                  {loaded.summary.name} · Lv {loaded.summary.level} {preview.diff.class_name_after}
+                  Lv {loaded.summary.level} {preview.diff.class_name_after}
                 </span>
               </span>
-              {section === "respec" && (
-                <>
-                  <div
-                    className={`budget-pill ${preview.budgets.available_skill_points < 0 ? "over" : ""}`}
-                  >
-                    Skill Pts<strong>{preview.budgets.available_skill_points}</strong>
-                  </div>
-                  <div
-                    className={`budget-pill ${preview.budgets.available_attribute_points < 0 ? "over" : ""}`}
-                  >
-                    Attr Pts<strong>{preview.budgets.available_attribute_points}</strong>
-                  </div>
-                  <div
-                    className={`budget-pill ${preview.budgets.available_devotion_points < 0 ? "over" : ""}`}
-                  >
-                    Dev Pts<strong>{preview.budgets.available_devotion_points}</strong>
-                  </div>
-                  <button onClick={handleResetDraft} disabled={!preview.diff.has_changes}>
-                    Reset
-                  </button>
-                  <button
-                    className="primary"
-                    onClick={() => setReviewOpen(true)}
-                    disabled={!preview.diff.has_changes}
-                  >
-                    Review &amp; Apply…
-                  </button>
-                </>
-              )}
+              <div
+                className={`budget-pill ${preview.budgets.available_skill_points < 0 ? "over" : ""}`}
+              >
+                Skill Pts<strong>{preview.budgets.available_skill_points}</strong>
+              </div>
+              <div
+                className={`budget-pill ${preview.budgets.available_attribute_points < 0 ? "over" : ""}`}
+              >
+                Attr Pts<strong>{preview.budgets.available_attribute_points}</strong>
+              </div>
+              <div
+                className={`budget-pill ${preview.budgets.available_devotion_points < 0 ? "over" : ""}`}
+              >
+                Dev Pts<strong>{preview.budgets.available_devotion_points}</strong>
+              </div>
+              <button onClick={handleResetDraft} disabled={!preview.diff.has_changes}>
+                Reset
+              </button>
+              <button
+                className="primary"
+                onClick={() => setReviewOpen(true)}
+                disabled={!preview.diff.has_changes}
+              >
+                Review &amp; Apply…
+              </button>
             </div>
           )}
         </header>
@@ -552,6 +575,12 @@ export default function App() {
                 onClick={() => setActiveTab("devotions")}
               >
                 Devotions
+              </button>
+              <button
+                className={`tab-btn ${activeTab === "shrines" ? "active" : ""}`}
+                onClick={() => setActiveTab("shrines")}
+              >
+                Shrines
               </button>
               <button
                 className={`tab-btn ${activeTab === "history" ? "active" : ""}`}
@@ -680,9 +709,11 @@ export default function App() {
               <div className="empty-state">
                 <h2>Select a character to begin respeccing</h2>
                 <p>
-                  Choose a character from the sidebar, or switch to{" "}
-                  <strong>Databases</strong>, <strong>Shrines &amp; World Map</strong>, or{" "}
-                  <strong>Build Planner</strong> above to explore your local Grim Dawn data.
+                  Choose a character from the sidebar to edit their gear, skills, devotions,
+                  shrines, factions, and inventory — or use the <strong>Global Tools</strong> above
+                  (<strong>Build Planner</strong>, <strong>World Map</strong>,{" "}
+                  <strong>Blueprints &amp; Illusions</strong>, <strong>Database</strong>) without
+                  selecting a character.
                 </p>
               </div>
             ) : (
@@ -814,6 +845,17 @@ export default function App() {
                   />
                 )}
 
+                {activeTab === "shrines" && (
+                  <WorldMapShrinesPanel
+                    loadedCharacterName={loaded.summary.name}
+                    lockedMode="shrines"
+                    onLocateOnMap={(shrineName) => {
+                      setMapFocusShrine(shrineName);
+                      setSection("map_shrines");
+                    }}
+                  />
+                )}
+
                 {activeTab === "history" && (
                   <BackupHistoryPanel
                     backups={loaded.backups}
@@ -860,7 +902,12 @@ export default function App() {
           )}
 
           {!booting && database && section === "map_shrines" && (
-            <WorldMapShrinesPanel loadedCharacterName={loaded?.summary.name ?? null} />
+            <WorldMapShrinesPanel
+              loadedCharacterName={loaded?.summary.name ?? null}
+              lockedMode="map"
+              focusShrineName={mapFocusShrine}
+              onFocusConsumed={() => setMapFocusShrine(null)}
+            />
           )}
 
           {!booting && database && section === "databases" && <DatabasesPanel />}

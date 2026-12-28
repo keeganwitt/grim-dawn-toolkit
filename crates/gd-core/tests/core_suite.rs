@@ -866,6 +866,7 @@ fn shared_stash_roundtrip_and_inventory_craft_transfer_remove() {
                 granted_skill: None,
                 description: String::new(),
                 bitmap_path: None,
+                icon_data_url: None,
                 stats: StatBlock::default(),
             },
             ItemEntry {
@@ -882,6 +883,7 @@ fn shared_stash_roundtrip_and_inventory_craft_transfer_remove() {
                 granted_skill: None,
                 description: String::new(),
                 bitmap_path: None,
+                icon_data_url: None,
                 stats: StatBlock::default(),
             },
         ],
@@ -1233,6 +1235,7 @@ fn speculative_build_planner_budgets_and_component_stats() {
                 granted_skill: None,
                 description: String::new(),
                 bitmap_path: None,
+                icon_data_url: None,
                 stats: head_stats,
             },
             ItemEntry {
@@ -1249,6 +1252,7 @@ fn speculative_build_planner_budgets_and_component_stats() {
                 granted_skill: None,
                 description: String::new(),
                 bitmap_path: None,
+                icon_data_url: None,
                 stats: comp_stats,
             },
             ItemEntry {
@@ -1265,6 +1269,7 @@ fn speculative_build_planner_budgets_and_component_stats() {
                 granted_skill: None,
                 description: String::new(),
                 bitmap_path: None,
+                icon_data_url: None,
                 stats: aug_stats,
             },
         ],
@@ -1455,6 +1460,7 @@ fn collections_currency_factions_and_cross_char_search() {
                 granted_skill: None,
                 description: String::new(),
                 bitmap_path: None,
+                icon_data_url: None,
                 stats: StatBlock::default(),
             },
             ItemEntry {
@@ -1471,6 +1477,7 @@ fn collections_currency_factions_and_cross_char_search() {
                 granted_skill: None,
                 description: String::new(),
                 bitmap_path: None,
+                icon_data_url: None,
                 stats: StatBlock::default(),
             },
         ],

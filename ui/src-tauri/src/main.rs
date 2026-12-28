@@ -525,12 +525,40 @@ async fn query_items(
         .collect();
 
     let total = filtered.len();
-    let items = filtered
+    let mut items: Vec<ItemEntry> = filtered
         .into_iter()
         .skip(offset)
         .take(limit.min(200))
         .cloned()
         .collect();
+
+    let game_dir = state.game_dir.lock().unwrap().clone();
+    if let Some(dir) = game_dir {
+        items = tauri::async_runtime::spawn_blocking(move || {
+            let mut wanted = std::collections::HashSet::new();
+            for item in &items {
+                if let Some(ref bmp) = item.bitmap_path {
+                    wanted.insert(bmp.clone());
+                }
+            }
+            if !wanted.is_empty() {
+                let icons = gd_core::archive::load_tex_icons_as_data_urls(
+                    &dir,
+                    &gd_core::archive::ITEM_ARC_LAYERS,
+                    &wanted,
+                );
+                for item in &mut items {
+                    if let Some(ref bmp) = item.bitmap_path {
+                        item.icon_data_url = icons.get(bmp).cloned();
+                    }
+                }
+            }
+            items
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+    }
+
     Ok(ItemQueryResult { total, items })
 }
 
@@ -1425,6 +1453,7 @@ fn default_expansion_status_for_db(db: &Option<GameDatabase>) -> u8 {
 
 #[tauri::command]
 async fn query_blueprints_cmd(
+    app: AppHandle,
     save_root: String,
     hardcore: bool,
     query: Option<String>,
@@ -1434,15 +1463,9 @@ async fn query_blueprints_cmd(
     offset: Option<usize>,
     state: State<'_, AppState>,
 ) -> Result<CollectionQueryResult, String> {
-    let state = state.inner().clone();
+    let ref_db = ensure_ref_db(&app, state.inner()).await?;
+    let game_dir = state.game_dir.lock().unwrap().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let ref_db = state
-            .ref_db
-            .lock()
-            .unwrap()
-            .clone()
-            .ok_or_else(|| "Reference database not loaded.".to_string())?;
-        let game_dir = state.game_dir.lock().unwrap().clone();
         query_blueprints_collection(
             &PathBuf::from(save_root),
             hardcore,
@@ -1488,18 +1511,14 @@ async fn set_blueprint_unlocked_cmd(
 
 #[tauri::command]
 async fn unlock_all_blueprints_cmd(
+    app: AppHandle,
     save_root: String,
     hardcore: bool,
     state: State<'_, AppState>,
 ) -> Result<usize, String> {
+    let ref_db = ensure_ref_db(&app, state.inner()).await?;
     let state = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let ref_db = state
-            .ref_db
-            .lock()
-            .unwrap()
-            .clone()
-            .ok_or_else(|| "Reference database not loaded.".to_string())?;
         let exp = default_expansion_status_for_db(&state.db.lock().unwrap());
         let mgr = backup_manager(&state.backup_root);
         unlock_all_blueprints_with_backup(&PathBuf::from(save_root), hardcore, &ref_db, exp, &mgr)
@@ -1511,6 +1530,7 @@ async fn unlock_all_blueprints_cmd(
 
 #[tauri::command]
 async fn query_illusions_collection_cmd(
+    app: AppHandle,
     save_root: String,
     hardcore: bool,
     slot: Option<String>,
@@ -1521,15 +1541,9 @@ async fn query_illusions_collection_cmd(
     offset: Option<usize>,
     state: State<'_, AppState>,
 ) -> Result<CollectionQueryResult, String> {
-    let state = state.inner().clone();
+    let ref_db = ensure_ref_db(&app, state.inner()).await?;
+    let game_dir = state.game_dir.lock().unwrap().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let ref_db = state
-            .ref_db
-            .lock()
-            .unwrap()
-            .clone()
-            .ok_or_else(|| "Reference database not loaded.".to_string())?;
-        let game_dir = state.game_dir.lock().unwrap().clone();
         query_illusions_collection(
             &PathBuf::from(save_root),
             hardcore,
@@ -1578,18 +1592,14 @@ async fn set_illusion_unlocked_cmd(
 
 #[tauri::command]
 async fn unlock_all_illusions_cmd(
+    app: AppHandle,
     save_root: String,
     hardcore: bool,
     state: State<'_, AppState>,
 ) -> Result<usize, String> {
+    let ref_db = ensure_ref_db(&app, state.inner()).await?;
     let state = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let ref_db = state
-            .ref_db
-            .lock()
-            .unwrap()
-            .clone()
-            .ok_or_else(|| "Reference database not loaded.".to_string())?;
         let exp = default_expansion_status_for_db(&state.db.lock().unwrap());
         let mgr = backup_manager(&state.backup_root);
         unlock_all_illusions_with_backup(&PathBuf::from(save_root), hardcore, &ref_db, exp, &mgr)
@@ -1601,6 +1611,7 @@ async fn unlock_all_illusions_cmd(
 
 #[tauri::command]
 async fn search_all_inventories_cmd(
+    app: AppHandle,
     save_root: String,
     query: Option<String>,
     slot: Option<String>,
@@ -1608,15 +1619,9 @@ async fn search_all_inventories_cmd(
     limit: Option<usize>,
     state: State<'_, AppState>,
 ) -> Result<CrossCharSearchResult, String> {
-    let state = state.inner().clone();
+    let ref_db = ensure_ref_db(&app, state.inner()).await?;
+    let game_dir = state.game_dir.lock().unwrap().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let ref_db = state
-            .ref_db
-            .lock()
-            .unwrap()
-            .clone()
-            .ok_or_else(|| "Reference database not loaded.".to_string())?;
-        let game_dir = state.game_dir.lock().unwrap().clone();
         Ok(search_all_inventories(
             &PathBuf::from(save_root),
             query.as_deref().unwrap_or(""),

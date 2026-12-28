@@ -4,6 +4,10 @@ import type { Difficulty, MapPin, ShrineStatusRow, WorldMapPayload } from "../ty
 
 interface WorldMapShrinesPanelProps {
   loadedCharacterName: string | null;
+  lockedMode?: "shrines" | "map";
+  focusShrineName?: string | null;
+  onFocusConsumed?: () => void;
+  onLocateOnMap?: (shrineName: string) => void;
 }
 
 function normalizeShrineMatchKey(name: string): string {
@@ -47,8 +51,15 @@ function findBestShrinePin(shrineName: string, pins: MapPin[]): MapPin | null {
   return bestScore > 0 ? best : null;
 }
 
-export function WorldMapShrinesPanel({ loadedCharacterName }: WorldMapShrinesPanelProps) {
-  const [subTab, setSubTab] = useState<"shrines" | "map">("shrines");
+export function WorldMapShrinesPanel({
+  loadedCharacterName,
+  lockedMode,
+  focusShrineName,
+  onFocusConsumed,
+  onLocateOnMap,
+}: WorldMapShrinesPanelProps) {
+  const [subTab, setSubTab] = useState<"shrines" | "map">(lockedMode ?? "shrines");
+  const activeMode = lockedMode ?? subTab;
   const [difficulty, setDifficulty] = useState<Difficulty>("normal");
   const [actFilter, setActFilter] = useState<number>(0);
   const [onlyMissing, setOnlyMissing] = useState(false);
@@ -77,6 +88,17 @@ export function WorldMapShrinesPanel({ loadedCharacterName }: WorldMapShrinesPan
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    if (focusShrineName) {
+      setPendingShrineName(focusShrineName);
+      onFocusConsumed?.();
+    }
+  }, [focusShrineName, onFocusConsumed]);
+
+  useEffect(() => {
+    if (activeMode !== "shrines") {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     api
       .getShrineChecklist()
@@ -86,15 +108,15 @@ export function WorldMapShrinesPanel({ loadedCharacterName }: WorldMapShrinesPan
       })
       .catch((err) => setError(String(err)))
       .finally(() => setLoading(false));
-  }, [loadedCharacterName]);
+  }, [loadedCharacterName, activeMode]);
 
   useEffect(() => {
-    if (subTab !== "map" || worldMap) return;
+    if (activeMode !== "map" || worldMap) return;
     api
       .getWorldMap()
       .then(setWorldMap)
       .catch((err) => setError(String(err)));
-  }, [subTab, worldMap]);
+  }, [activeMode, worldMap]);
 
   const scrollToMapPoint = useCallback(
     (x: number, y: number, zoom = mapZoom) => {
@@ -110,7 +132,7 @@ export function WorldMapShrinesPanel({ loadedCharacterName }: WorldMapShrinesPan
   );
 
   useEffect(() => {
-    if (subTab !== "map" || !worldMap) return;
+    if (activeMode !== "map" || !worldMap) return;
     if (pendingShrineName) {
       const match = findBestShrinePin(pendingShrineName, worldMap.pins);
       setPendingShrineName(null);
@@ -142,9 +164,13 @@ export function WorldMapShrinesPanel({ loadedCharacterName }: WorldMapShrinesPan
     vp.scrollLeft = Math.max(0, targetX * mapZoom - vp.clientWidth / 2);
     vp.scrollTop = Math.max(0, targetY * mapZoom - vp.clientHeight / 2);
     centeredOnceRef.current = true;
-  }, [subTab, worldMap, mapZoom, pendingShrineName]);
+  }, [activeMode, worldMap, mapZoom, pendingShrineName]);
 
   const handleLocateShrineOnMap = (shrineName: string) => {
+    if (onLocateOnMap) {
+      onLocateOnMap(shrineName);
+      return;
+    }
     setPendingShrineName(shrineName);
     setSubTab("map");
   };
@@ -238,21 +264,23 @@ export function WorldMapShrinesPanel({ loadedCharacterName }: WorldMapShrinesPan
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-      <div className="btn-row">
-        <button
-          className={subTab === "shrines" ? "primary" : ""}
-          onClick={() => setSubTab("shrines")}
-        >
-          Devotion Shrine Checklist ({restoredCount}/{totalActiveCount})
-        </button>
-        <button className={subTab === "map" ? "primary" : ""} onClick={() => setSubTab("map")}>
-          World Map
-        </button>
-      </div>
+      {!lockedMode && (
+        <div className="btn-row">
+          <button
+            className={activeMode === "shrines" ? "primary" : ""}
+            onClick={() => setSubTab("shrines")}
+          >
+            Devotion Shrine Checklist ({restoredCount}/{totalActiveCount})
+          </button>
+          <button className={activeMode === "map" ? "primary" : ""} onClick={() => setSubTab("map")}>
+            World Map
+          </button>
+        </div>
+      )}
 
       {error && <div className="banner error">{error}</div>}
 
-      {subTab === "shrines" && (
+      {activeMode === "shrines" && (
         <>
           <div className="banner">
             <span>
@@ -373,7 +401,7 @@ export function WorldMapShrinesPanel({ loadedCharacterName }: WorldMapShrinesPan
         </>
       )}
 
-      {subTab === "map" && (
+      {activeMode === "map" && (
         <div className="panel-card worldmap-card">
           {!worldMap ? (
             <p style={{ color: "var(--text-muted)", margin: 0 }}>
