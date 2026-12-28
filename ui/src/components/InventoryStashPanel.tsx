@@ -5,6 +5,8 @@ import type {
   CharacterSummary,
   ContainerRef,
   CraftItemRequest,
+  CrossCharItemHit,
+  CrossCharSearchResult,
   GridItemView,
   LoadedCharacterPayload,
   SharedStashCandidate,
@@ -91,6 +93,66 @@ export function InventoryStashPanel({
     container: ContainerRef;
     label: string;
   } | null>(null);
+
+  const [viewMode, setViewMode] = useState<"transfer" | "search">("transfer");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchSlot, setSearchSlot] = useState("");
+  const [searchRarity, setSearchRarity] = useState("");
+  const [searchResult, setSearchResult] = useState<CrossCharSearchResult | null>(null);
+  const [searchingAll, setSearchingAll] = useState(false);
+
+  const runGlobalSearch = useCallback(async () => {
+    if (!activeRootPath) {
+      setSearchResult(null);
+      return;
+    }
+    setSearchingAll(true);
+    try {
+      const res = await api.searchAllInventories({
+        saveRoot: activeRootPath,
+        query: searchQuery,
+        slot: searchSlot || undefined,
+        rarity: searchRarity || undefined,
+        limit: 150,
+      });
+      setSearchResult(res);
+    } catch (err) {
+      setLocalError(String(err));
+    } finally {
+      setSearchingAll(false);
+    }
+  }, [activeRootPath, searchQuery, searchSlot, searchRarity]);
+
+  useEffect(() => {
+    if (viewMode === "search") {
+      void runGlobalSearch();
+    }
+  }, [viewMode, runGlobalSearch]);
+
+  const handleOpenHitInPane = (hit: CrossCharItemHit) => {
+    if (hit.source_kind === "shared_stash") {
+      setRightSource({
+        type: "shared",
+        stashPath: hit.file_path,
+        tabIndex: hit.container_index,
+      });
+    } else if (hit.source_kind === "personal_stash") {
+      setLeftSource({
+        type: "character",
+        savePath: hit.file_path,
+        subMode: "stash",
+        tabIndex: hit.container_index,
+      });
+    } else {
+      setLeftSource({
+        type: "character",
+        savePath: hit.file_path,
+        subMode: "bag",
+        tabIndex: hit.source_kind === "bag" ? hit.container_index : 0,
+      });
+    }
+    setViewMode("transfer");
+  };
 
   useEffect(() => {
     setLeftSource({
@@ -462,6 +524,42 @@ export function InventoryStashPanel({
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      <div
+        className="panel-card"
+        style={{
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          flexWrap: "wrap",
+          gap: 10,
+          padding: "10px 14px",
+        }}
+      >
+        <div className="mode-toggle" role="group" aria-label="Inventory view mode">
+          <button
+            type="button"
+            className={`mode-toggle-btn ${viewMode === "transfer" ? "active" : ""}`}
+            onClick={() => setViewMode("transfer")}
+          >
+            Bags &amp; Stash Transfer
+          </button>
+          <button
+            type="button"
+            className={`mode-toggle-btn ${viewMode === "search" ? "active" : ""}`}
+            onClick={() => setViewMode("search")}
+          >
+            Search All Characters &amp; Stashes
+          </button>
+        </div>
+        {viewMode === "search" && searchResult && (
+          <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
+            Scanned {searchResult.characters_scanned} character(s) &amp;{" "}
+            {searchResult.shared_stashes_scanned} shared stash(es) ·{" "}
+            <strong>{searchResult.total_matches.toLocaleString()}</strong> matching item(s)
+          </span>
+        )}
+      </div>
+
       {localError && (
         <div className="banner error">
           <span>{localError}</span>
@@ -471,7 +569,148 @@ export function InventoryStashPanel({
         </div>
       )}
 
-      <div className="panel-card inv-action-bar">
+      {viewMode === "search" ? (
+        <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+          <div className="panel-card btn-row" style={{ flexWrap: "wrap" }}>
+            <input
+              type="text"
+              placeholder="Search items, affixes, components, augments, or character names…"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              style={{ flex: 1, minWidth: 240 }}
+              autoFocus
+            />
+            <select value={searchSlot} onChange={(e) => setSearchSlot(e.target.value)}>
+              <option value="">All Slots</option>
+              {[
+                "Head",
+                "Shoulders",
+                "Chest",
+                "Hands",
+                "Legs",
+                "Feet",
+                "Waist",
+                "Amulet",
+                "Ring",
+                "Medal",
+                "Relic",
+                "Weapon 1H",
+                "Weapon 2H",
+                "Shield",
+                "Off-Hand",
+                "Component",
+                "Augment",
+                "Consumable",
+                "Blueprint",
+              ].map((s) => (
+                <option key={s} value={s}>
+                  {s}
+                </option>
+              ))}
+            </select>
+            <select value={searchRarity} onChange={(e) => setSearchRarity(e.target.value)}>
+              <option value="">All Rarities</option>
+              {["Legendary", "Epic", "Rare", "Magical", "Common", "Quest"].map((r) => (
+                <option key={r} value={r}>
+                  {r}
+                </option>
+              ))}
+            </select>
+            <button type="button" onClick={() => void runGlobalSearch()} disabled={searchingAll}>
+              {searchingAll ? "Scanning…" : "Refresh"}
+            </button>
+          </div>
+
+          <div className="panel-card">
+            {searchResult?.skipped_files && searchResult.skipped_files.length > 0 && (
+              <div className="banner warn" style={{ marginBottom: 10 }}>
+                <span>
+                  Skipped {searchResult.skipped_files.length} unreadable save/stash file(s):{" "}
+                  {searchResult.skipped_files.slice(0, 3).join("; ")}
+                  {searchResult.skipped_files.length > 3 ? "…" : ""}
+                </span>
+              </div>
+            )}
+            {searchingAll && !searchResult ? (
+              <p style={{ margin: 0, color: "var(--text-muted)" }}>
+                Scanning all characters and shared transfer stashes…
+              </p>
+            ) : !searchResult || searchResult.hits.length === 0 ? (
+              <p style={{ margin: 0, color: "var(--text-muted)" }}>
+                No matching items found across your characters or shared stashes.
+              </p>
+            ) : (
+              <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                {searchResult.hits.map((hit, idx) => (
+                  <div key={`${hit.file_path}-${hit.location_label}-${hit.item_id}-${idx}`} className="cross-search-row">
+                    <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0, flex: 1 }}>
+                      {hit.icon_data_url ? (
+                        <img
+                          src={hit.icon_data_url}
+                          alt=""
+                          style={{
+                            width: 32,
+                            height: 32,
+                            objectFit: "contain",
+                            background: "#101218",
+                            borderRadius: 4,
+                            flexShrink: 0,
+                          }}
+                        />
+                      ) : (
+                        <div
+                          style={{
+                            width: 32,
+                            height: 32,
+                            borderRadius: 4,
+                            background: "#101218",
+                            flexShrink: 0,
+                          }}
+                        />
+                      )}
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontWeight: 600, fontSize: 13 }}>
+                          {hit.display_name}
+                          {hit.stack_count > 1 ? ` ×${hit.stack_count}` : ""}
+                        </div>
+                        <div className="badge-row" style={{ marginTop: 3 }}>
+                          <span className="badge">{hit.slot}</span>
+                          <span className="badge gold">{hit.rarity}</span>
+                          {hit.level_req > 0 && <span className="badge">Lv {hit.level_req}</span>}
+                          {hit.component_name && <span className="badge">Comp: {hit.component_name}</span>}
+                          {hit.augment_name && <span className="badge ok">Aug: {hit.augment_name}</span>}
+                        </div>
+                      </div>
+                    </div>
+                    <div style={{ display: "flex", alignItems: "center", gap: 10, flexShrink: 0 }}>
+                      <div style={{ textAlign: "right" }}>
+                        <div style={{ fontSize: 12.5, fontWeight: 600 }}>
+                          {hit.owner_name}{" "}
+                          {hit.hardcore && <span className="badge err">HC</span>}
+                        </div>
+                        <div style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
+                          {hit.location_label}
+                        </div>
+                      </div>
+                      {hit.source_kind !== "equipped" && (
+                        <button
+                          type="button"
+                          onClick={() => handleOpenHitInPane(hit)}
+                          title="Open this container in the Bags & Stash Transfer view"
+                        >
+                          Open
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      ) : (
+        <>
+          <div className="panel-card inv-action-bar">
         {selected ? (
           <>
             <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0, flex: 1 }}>
@@ -559,6 +798,8 @@ export function InventoryStashPanel({
         {renderPane("left", leftSource, setLeftSource, leftData, leftView)}
         {renderPane("right", rightSource, setRightSource, rightData, rightView)}
       </div>
+        </>
+      )}
 
       {craftTarget && (
         <CraftItemModal

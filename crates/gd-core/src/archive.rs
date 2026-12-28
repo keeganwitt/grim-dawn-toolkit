@@ -308,7 +308,7 @@ pub fn load_all_text_tags(game_dir: &Path) -> Result<HashMap<String, String>> {
     for (_, _, arc_rel, _) in EXPANSION_LAYERS {
         let arc_path = game_dir.join(arc_rel);
         if arc_path.is_file() {
-            load_arc_entries_where(&arc_path, |name| name.ends_with(".txt"), &mut raw_files)?;
+            let _ = load_arc_entries_where(&arc_path, |name| name.ends_with(".txt"), &mut raw_files);
         }
     }
     let mut tags = HashMap::new();
@@ -399,13 +399,36 @@ pub fn decode_tex_to_rgba(tex_bytes: &[u8]) -> Result<(u32, u32, Vec<u8>)> {
             needed: 128,
         });
     }
+    let is_reversed_mips = &dds[0..4] == b"DDSR";
     let height = read_u32_le(dds, 12)?;
     let width = read_u32_le(dds, 16)?;
     let pf_flags = read_u32_le(dds, 80)?;
     let fourcc = &dds[84..88];
     let rgb_bit_count = read_u32_le(dds, 88)?;
     let r_mask = read_u32_le(dds, 92)?;
-    let pixel_data = &dds[128..];
+    let raw_pixels = &dds[128..];
+
+    let top_level_len = if (pf_flags & 0x4) != 0 {
+        let block_bytes = match fourcc {
+            b"DXT1" => 8usize,
+            b"DXT3" | b"DXT5" => 16usize,
+            _ => 0usize,
+        };
+        (width as usize).div_ceil(4) * (height as usize).div_ceil(4) * block_bytes
+    } else if rgb_bit_count == 32 {
+        (width as usize) * (height as usize) * 4
+    } else if rgb_bit_count == 24 {
+        (width as usize) * (height as usize) * 3
+    } else {
+        0
+    };
+
+    // Grim Dawn DDSR textures store mipmaps smallest-to-largest, so the full-res mip sits at the end.
+    let pixel_data = if is_reversed_mips && top_level_len > 0 && raw_pixels.len() >= top_level_len {
+        &raw_pixels[raw_pixels.len() - top_level_len..]
+    } else {
+        raw_pixels
+    };
 
     let rgba = if (pf_flags & 0x4) != 0 {
         match fourcc {

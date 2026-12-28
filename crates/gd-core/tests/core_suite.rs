@@ -579,7 +579,8 @@ fn synthetic_save() -> CharacterSave {
 
 #[test]
 fn respec_mastery_switch_refunds_points_clears_hotbar_and_preserves_other_state() {
-    let db = synthetic_db();
+    let mut db = synthetic_db();
+    db.expansions_detected = vec!["Ashes of Malmouth".into(), "Forgotten Gods".into()];
     let save = synthetic_save();
     let mut draft = RespecDraft::from_character(&save, &db);
 
@@ -630,7 +631,8 @@ fn respec_mastery_switch_refunds_points_clears_hotbar_and_preserves_other_state(
 
 #[test]
 fn respec_rejects_broken_prerequisites_budget_overflow_and_devotion_affinity() {
-    let db = synthetic_db();
+    let mut db = synthetic_db();
+    db.expansions_detected = vec!["Ashes of Malmouth".into(), "Forgotten Gods".into()];
     let save = synthetic_save();
 
     // 1. Remove parent skill (Cadence) while modifier (Fighting Form) still has points
@@ -691,7 +693,8 @@ fn backup_apply_detects_external_changes_and_restores_across_history() {
     std::fs::create_dir_all(&char_dir).unwrap();
     let save_path = char_dir.join("player.gdc");
 
-    let db = synthetic_db();
+    let mut db = synthetic_db();
+    db.expansions_detected = vec!["Ashes of Malmouth".into(), "Forgotten Gods".into()];
     let original = synthetic_save();
     let orig_bytes = original.to_bytes();
     std::fs::write(&save_path, &orig_bytes).unwrap();
@@ -1173,7 +1176,8 @@ fn speculative_build_planner_budgets_and_component_stats() {
     use gd_core::reference::{ItemEntry, ReferenceDatabase, StatBlock};
     use gd_core::respec::validate_speculative_draft;
 
-    let db = synthetic_db();
+    let mut db = synthetic_db();
+    db.expansions_detected = vec!["Ashes of Malmouth".into(), "Forgotten Gods".into()];
     let draft = RespecDraft {
         selected_masteries: vec![1, 2],
         skill_ranks: BTreeMap::from([
@@ -1300,4 +1304,330 @@ fn speculative_build_planner_budgets_and_component_stats() {
     assert_eq!(decoded, shared);
     assert!(gd_core::calc::decode_build_share_code("GDT1:not_valid_zlib!!!").is_err());
     println!("Build share code round-trip OK ({} chars): {}", code.len(), code);
+}
+
+#[test]
+fn create_clone_and_spawn_character_from_build() {
+    use gd_core::calc::{BuildInput, Difficulty};
+    use gd_core::character_ops::{
+        CloneCharacterRequest, CreateCharacterRequest, CreateFromBuildRequest, clone_character,
+        create_character_from_build, create_new_character,
+    };
+
+    let temp = tempfile::tempdir().expect("tempdir");
+    let save_root = temp.path().join("main");
+    std::fs::create_dir_all(&save_root).unwrap();
+    let mgr = BackupManager::new(temp.path().join("backups"), 5).with_game_running_check(false);
+    let mut db = synthetic_db();
+    db.expansions_detected = vec!["Ashes of Malmouth".into(), "Forgotten Gods".into()];
+
+    let created_path = create_new_character(
+        &save_root,
+        &CreateCharacterRequest {
+            name: "FreshHero".into(),
+            is_male: false,
+            hardcore: false,
+            level: 1,
+        },
+        &db,
+        &mgr,
+    )
+    .expect("create new character");
+    let created = CharacterSave::from_file(&created_path).expect("parse created save");
+    assert_eq!(created.header.name, "FreshHero");
+    assert_eq!(created.header.sex, 0);
+    assert_eq!(created.header.hardcore, 0);
+    assert_eq!(created.header.level, 1);
+
+    let world_marker = created_path.parent().unwrap().join("levels_world001.map").join("test.dat");
+    std::fs::create_dir_all(world_marker.parent().unwrap()).unwrap();
+    std::fs::write(&world_marker, b"mapdata").unwrap();
+
+    let cloned_path = clone_character(
+        &CloneCharacterRequest {
+            source_save_path: created_path.clone(),
+            new_name: "HardcoreClone".into(),
+            hardcore: Some(true),
+            is_male: Some(true),
+            copy_world_progress: true,
+        },
+        &mgr,
+    )
+    .expect("clone character");
+    let cloned = CharacterSave::from_file(&cloned_path).expect("parse cloned save");
+    assert_eq!(cloned.header.name, "HardcoreClone");
+    assert_eq!(cloned.header.hardcore, 1);
+    assert_eq!(cloned.header.sex, 1);
+    assert_ne!(cloned.uid, created.uid, "cloned character must have a fresh UID");
+    assert!(cloned_path.parent().unwrap().join("levels_world001.map").join("test.dat").is_file());
+
+    let build = BuildInput {
+        level: 100,
+        difficulty: Difficulty::Ultimate,
+        draft: RespecDraft {
+            selected_masteries: vec![1, 2],
+            skill_ranks: BTreeMap::from([
+                ("records/skills/playerclass01/_classtraining_class01.dbr".into(), 50),
+                ("records/skills/playerclass01/cadence1.dbr".into(), 16),
+                ("records/skills/playerclass02/_classtraining_class02.dbr".into(), 10),
+            ]),
+            devotion_stars: BTreeSet::from(["records/skills/devotion/crossroads_chaos.dbr".into()]),
+            physique_points: 50,
+            cunning_points: 30,
+            spirit_points: 20,
+        },
+        equipped_items: BTreeMap::from([
+            ("Head".into(), "records/items/gearhead/test_helm.dbr".into()),
+            ("Main Hand".into(), "records/items/gearweapons/swords1h/test_sword.dbr".into()),
+        ]),
+        slot_components: BTreeMap::from([(
+            "Head".into(),
+            "records/items/materia/test_comp.dbr".into(),
+        )]),
+        slot_augments: BTreeMap::new(),
+    };
+
+    let from_build_path = create_character_from_build(
+        &save_root,
+        &CreateFromBuildRequest {
+            name: "SpecHero".into(),
+            is_male: true,
+            hardcore: false,
+            build,
+        },
+        &db,
+        &mgr,
+    )
+    .expect("create character from build");
+    let spec_save = CharacterSave::from_file(&from_build_path).expect("parse build save");
+    assert_eq!(spec_save.header.name, "SpecHero");
+    assert_eq!(spec_save.header.level, 100);
+    assert_eq!(spec_save.header.class_id, "tagSkillClassName0102");
+    assert_eq!(spec_save.info.difficulty, 2);
+    let eq = spec_save.inventory.equipment.as_ref().unwrap();
+    assert_eq!(eq.equipment[0].base.item_id, "records/items/gearhead/test_helm.dbr");
+    assert_eq!(eq.equipment[0].base.relic_id, "records/items/materia/test_comp.dbr");
+    assert_eq!(eq.weapon1[0].base.item_id, "records/items/gearweapons/swords1h/test_sword.dbr");
+}
+
+#[test]
+fn collections_currency_factions_and_cross_char_search() {
+    use gd_core::character_ops::{
+        CreateCharacterRequest, create_new_character, update_character_currency,
+    };
+    use gd_core::collections::{
+        FormulasFile, TransmutesFile, set_blueprint_unlocked_with_backup,
+        set_illusion_unlocked_with_backup, unlock_all_blueprints_with_backup,
+        unlock_all_illusions_with_backup,
+    };
+    use gd_core::discovery::sha256_hex;
+    use gd_core::factions::{
+        FactionStandingUpdate, apply_faction_updates_with_backup, get_character_factions,
+    };
+    use gd_core::inventory::{
+        ContainerRef, CraftItemRequest, craft_item_into_container, search_all_inventories,
+    };
+    use gd_core::reference::{ItemEntry, ReferenceDatabase, StatBlock};
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let save_base = tmp.path().join("save");
+    let save_root = save_base.join("main");
+    std::fs::create_dir_all(&save_root).unwrap();
+    let mgr = BackupManager::new(tmp.path().join("backups"), 5);
+
+    let mut db = synthetic_db();
+    db.expansions_detected = vec!["Ashes of Malmouth".into(), "Forgotten Gods".into()];
+    let ref_db = ReferenceDatabase {
+        schema_version: 2,
+        fingerprint: "test".into(),
+        items: vec![
+            ItemEntry {
+                id: "records/items/crafting/blueprints/relic/craft_relic_test.dbr".into(),
+                name: "Blueprint: Test Relic".into(),
+                slot: "Blueprint".into(),
+                rarity: "Epic".into(),
+                level_req: 35,
+                physique_req: 0,
+                cunning_req: 0,
+                spirit_req: 0,
+                set_id: None,
+                set_name: None,
+                granted_skill: None,
+                description: String::new(),
+                bitmap_path: None,
+                stats: StatBlock::default(),
+            },
+            ItemEntry {
+                id: "records/items/gearhead/test_helm.dbr".into(),
+                name: "Helm of the Asterkarn".into(),
+                slot: "Head".into(),
+                rarity: "Legendary".into(),
+                level_req: 94,
+                physique_req: 0,
+                cunning_req: 0,
+                spirit_req: 0,
+                set_id: None,
+                set_name: None,
+                granted_skill: None,
+                description: String::new(),
+                bitmap_path: None,
+                stats: StatBlock::default(),
+            },
+        ],
+        monsters: vec![],
+        sr_monsters: vec![],
+        sr_scaling: vec![],
+        pets: vec![],
+        shrines: vec![],
+        affix_names: BTreeMap::new(),
+    };
+
+    let count_bp = set_blueprint_unlocked_with_backup(
+        &save_root,
+        false,
+        "records/items/crafting/blueprints/relic/craft_relic_test.dbr",
+        true,
+        7,
+        &mgr,
+    )
+    .expect("unlock single blueprint");
+    assert_eq!(count_bp, 1);
+    let fbytes = std::fs::read(save_base.join("formulas.gst")).unwrap();
+    let parsed_f = FormulasFile::from_bytes(&fbytes).expect("reparse formulas.gst");
+    assert_eq!(parsed_f.entries.len(), 1);
+    assert_eq!(parsed_f.to_bytes(), fbytes, "FormulasFile round-trip must be bit-exact");
+
+    let added_bp = unlock_all_blueprints_with_backup(&save_root, true, &ref_db, 7, &mgr)
+        .expect("unlock all hc blueprints");
+    assert_eq!(added_bp, 1);
+
+    let count_ill = set_illusion_unlocked_with_backup(
+        &save_root,
+        false,
+        "records/items/gearhead/test_helm.dbr",
+        "Head",
+        true,
+        7,
+        &mgr,
+    )
+    .expect("unlock single illusion");
+    assert_eq!(count_ill, 1);
+    let tbytes = std::fs::read(save_base.join("transmutes.gst")).unwrap();
+    let parsed_t = TransmutesFile::from_bytes(&tbytes).expect("reparse transmutes.gst");
+    assert!(parsed_t.unlocked_set().contains("records/items/gearhead/test_helm.dbr"));
+
+    let added_ill = unlock_all_illusions_with_backup(&save_root, true, &ref_db, 7, &mgr)
+        .expect("unlock all hc illusions");
+    assert_eq!(added_ill, 1);
+
+    let char_path = create_new_character(
+        &save_root,
+        &CreateCharacterRequest {
+            name: "Merchant".into(),
+            is_male: true,
+            hardcore: false,
+            level: 50,
+        },
+        &db,
+        &mgr,
+    )
+    .expect("create character");
+
+    let sha1 = sha256_hex(&std::fs::read(&char_path).unwrap());
+    let (_bk1, sha2) =
+        update_character_currency(&char_path, &sha1, 1_250_000, Some(77), &mgr)
+            .expect("update iron bits");
+    let after_money = CharacterSave::from_file(&char_path).unwrap();
+    assert_eq!(after_money.info.money, 1_250_000);
+    assert_eq!(after_money.info.tributes, 77);
+
+    let factions = get_character_factions(&after_money);
+    assert!(!factions.is_empty());
+    let (_bk2, _sha3) = apply_faction_updates_with_backup(
+        &char_path,
+        &sha2,
+        &[
+            FactionStandingUpdate { index: 1, value: 25_000 },
+            FactionStandingUpdate { index: 2, value: -20_000 },
+        ],
+        &mgr,
+    )
+    .expect("update factions");
+    let after_factions = CharacterSave::from_file(&char_path).unwrap();
+    assert_eq!(after_factions.factions.factions[1].value, 25_000.0);
+    assert_eq!(after_factions.factions.factions[1].unlocked, 1);
+    assert_eq!(after_factions.factions.factions[2].value, -20_000.0);
+
+    let _ = craft_item_into_container(
+        &ContainerRef::CharacterBag {
+            save_path: char_path.clone(),
+            sack_index: 0,
+        },
+        &CraftItemRequest {
+            item_id: "records/items/gearhead/test_helm.dbr".into(),
+            prefix_id: None,
+            suffix_id: None,
+            component_id: None,
+            augment_id: None,
+            stack_count: 1,
+            seed: None,
+        },
+        &ref_db,
+        None,
+        &mgr,
+    )
+    .expect("craft helm into bag");
+
+    let search = search_all_inventories(&save_root, "Asterkarn", None, None, 50, &ref_db, None);
+    assert_eq!(search.characters_scanned, 1);
+    assert_eq!(search.total_matches, 1);
+    assert_eq!(search.hits[0].owner_name, "Merchant");
+    assert_eq!(search.hits[0].location_label, "Main Backpack");
+}
+
+#[test]
+fn corrupted_saves_and_collections_degrade_gracefully() {
+    use gd_core::collections::{query_blueprints_collection, query_illusions_collection};
+    use gd_core::discovery::{SaveSourceKind, scan_characters};
+    use gd_core::inventory::search_all_inventories;
+    use gd_core::reference::ReferenceDatabase;
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let save_base = tmp.path().join("save");
+    let save_root = save_base.join("main");
+    let broken_char_dir = save_root.join("_CorruptHero");
+    std::fs::create_dir_all(&broken_char_dir).unwrap();
+    std::fs::write(broken_char_dir.join("player.gdc"), b"not a valid grim dawn save").unwrap();
+    std::fs::write(save_base.join("formulas.gst"), b"corrupt formulas").unwrap();
+    std::fs::write(save_base.join("transmutes.gst"), b"corrupt transmutes").unwrap();
+
+    let scanned = scan_characters(&save_root, SaveSourceKind::Custom).expect("scan_characters");
+    assert_eq!(scanned.len(), 1);
+    assert_eq!(scanned[0].name, "CorruptHero");
+    assert!(scanned[0].parse_error.is_some());
+
+    let empty_ref = ReferenceDatabase {
+        schema_version: 2,
+        fingerprint: "test".into(),
+        items: vec![],
+        monsters: vec![],
+        sr_monsters: vec![],
+        sr_scaling: vec![],
+        pets: vec![],
+        shrines: vec![],
+        affix_names: BTreeMap::new(),
+    };
+
+    let bp = query_blueprints_collection(&save_root, false, "", None, None, 20, 0, &empty_ref, None)
+        .expect("corrupt formulas.gst should degrade with warning");
+    assert!(bp.parse_warning.is_some());
+
+    let ill = query_illusions_collection(&save_root, false, None, "", None, None, 20, 0, &empty_ref, None)
+        .expect("corrupt transmutes.gst should degrade with warning");
+    assert!(ill.parse_warning.is_some());
+
+    let search = search_all_inventories(&save_root, "", None, None, 50, &empty_ref, None);
+    assert_eq!(search.characters_scanned, 0);
+    assert_eq!(search.skipped_files.len(), 1);
+    assert!(search.skipped_files[0].contains("_CorruptHero"));
 }

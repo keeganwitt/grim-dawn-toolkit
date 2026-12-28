@@ -190,13 +190,17 @@ fn should_index_reference_record(name: &str) -> bool {
 }
 
 fn build_reference_database(game_dir: &Path, fingerprint: String) -> Result<ReferenceDatabase> {
-    let tags = load_all_text_tags(game_dir)?;
+    let tags = load_all_text_tags(game_dir).unwrap_or_default();
     let mut records: HashMap<String, DbrRecord> = HashMap::new();
 
-    for (_, arz_rel, _, _) in EXPANSION_LAYERS {
+    for (idx, (_, arz_rel, _, _)) in EXPANSION_LAYERS.iter().enumerate() {
         let arz_path = game_dir.join(arz_rel);
         if arz_path.is_file() {
-            load_arz_records_where(&arz_path, should_index_reference_record, &mut records)?;
+            match load_arz_records_where(&arz_path, should_index_reference_record, &mut records) {
+                Ok(()) => {}
+                Err(err) if idx == 0 => return Err(err),
+                Err(_) => {}
+            }
         }
     }
 

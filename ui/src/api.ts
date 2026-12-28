@@ -3,6 +3,7 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 import type {
   AffixOption,
   ApplyResultPayload,
+  BackupEntry,
   BootstrapPayload,
   BuildInput,
   CalculatedBuild,
@@ -10,8 +11,12 @@ import type {
   CharacterInventoryView,
   CharacterRenderScene,
   CharacterSummary,
+  CollectionQueryResult,
   ContainerRef,
   CraftItemRequest,
+  CrossCharSearchResult,
+  FactionStandingUpdate,
+  FactionStandingView,
   GameDatabase,
   InventoryActionPayload,
   ItemQueryResult,
@@ -175,6 +180,164 @@ export const api = {
 
   renameCharacter: (newName: string) =>
     invoke<ApplyResultPayload>("rename_character", { newName }),
+
+  updateCharacterCurrency: (money: number, tributes?: number | null) =>
+    invoke<ApplyResultPayload>("update_character_currency_cmd", {
+      money,
+      tributes: tributes ?? null,
+    }),
+
+  getCharacterFactions: () =>
+    invoke<FactionStandingView[]>("get_character_factions_cmd"),
+
+  updateCharacterFactions: (updates: FactionStandingUpdate[]) =>
+    invoke<ApplyResultPayload>("update_character_factions_cmd", { updates }),
+
+  queryBlueprints: (params: {
+    saveRoot: string;
+    hardcore: boolean;
+    query?: string;
+    rarity?: string;
+    statusFilter?: string;
+    limit?: number;
+    offset?: number;
+  }) =>
+    invoke<CollectionQueryResult>("query_blueprints_cmd", {
+      saveRoot: params.saveRoot,
+      hardcore: params.hardcore,
+      query: params.query || null,
+      rarity: params.rarity || null,
+      statusFilter: params.statusFilter || "all",
+      limit: params.limit ?? 60,
+      offset: params.offset ?? 0,
+    }),
+
+  setBlueprintUnlocked: (params: {
+    saveRoot: string;
+    hardcore: boolean;
+    blueprintId: string;
+    unlocked: boolean;
+  }) =>
+    invoke<number>("set_blueprint_unlocked_cmd", {
+      saveRoot: params.saveRoot,
+      hardcore: params.hardcore,
+      blueprintId: params.blueprintId,
+      unlocked: params.unlocked,
+    }),
+
+  unlockAllBlueprints: (saveRoot: string, hardcore: boolean) =>
+    invoke<number>("unlock_all_blueprints_cmd", { saveRoot, hardcore }),
+
+  queryIllusionsCollection: (params: {
+    saveRoot: string;
+    hardcore: boolean;
+    slot?: string;
+    query?: string;
+    rarity?: string;
+    statusFilter?: string;
+    limit?: number;
+    offset?: number;
+  }) =>
+    invoke<CollectionQueryResult>("query_illusions_collection_cmd", {
+      saveRoot: params.saveRoot,
+      hardcore: params.hardcore,
+      slot: params.slot || null,
+      query: params.query || null,
+      rarity: params.rarity || null,
+      statusFilter: params.statusFilter || "all",
+      limit: params.limit ?? 60,
+      offset: params.offset ?? 0,
+    }),
+
+  setIllusionUnlocked: (params: {
+    saveRoot: string;
+    hardcore: boolean;
+    itemId: string;
+    slot: string;
+    unlocked: boolean;
+  }) =>
+    invoke<number>("set_illusion_unlocked_cmd", {
+      saveRoot: params.saveRoot,
+      hardcore: params.hardcore,
+      itemId: params.itemId,
+      slot: params.slot,
+      unlocked: params.unlocked,
+    }),
+
+  unlockAllIllusions: (saveRoot: string, hardcore: boolean) =>
+    invoke<number>("unlock_all_illusions_cmd", { saveRoot, hardcore }),
+
+  searchAllInventories: (params: {
+    saveRoot: string;
+    query?: string;
+    slot?: string;
+    rarity?: string;
+    limit?: number;
+  }) =>
+    invoke<CrossCharSearchResult>("search_all_inventories_cmd", {
+      saveRoot: params.saveRoot,
+      query: params.query || null,
+      slot: params.slot || null,
+      rarity: params.rarity || null,
+      limit: params.limit ?? 150,
+    }),
+
+  listBackupsForPath: (savePath: string) =>
+    invoke<BackupEntry[]>("list_backups_for_path", { savePath }),
+
+  restoreBackupForPath: (savePath: string, backupId: string) =>
+    invoke<string>("restore_backup_for_path", { savePath, backupId }),
+
+  cloneCharacter: (params: {
+    sourceSavePath: string;
+    sourceKind: SaveSourceKind;
+    newName: string;
+    hardcore: boolean | null;
+    isMale: boolean | null;
+    copyWorldProgress: boolean;
+  }) =>
+    invoke<CharacterSummary>("clone_character_cmd", {
+      sourceSavePath: params.sourceSavePath,
+      sourceKind: params.sourceKind,
+      newName: params.newName,
+      hardcore: params.hardcore,
+      isMale: params.isMale,
+      copyWorldProgress: params.copyWorldProgress,
+    }),
+
+  createNewCharacter: (params: {
+    saveRoot: string;
+    sourceKind: SaveSourceKind;
+    name: string;
+    isMale: boolean;
+    hardcore: boolean;
+    level: number;
+  }) =>
+    invoke<CharacterSummary>("create_new_character_cmd", {
+      saveRoot: params.saveRoot,
+      sourceKind: params.sourceKind,
+      name: params.name,
+      isMale: params.isMale,
+      hardcore: params.hardcore,
+      level: params.level,
+    }),
+
+  createCharacterFromBuild: (params: {
+    saveRoot: string;
+    sourceKind: SaveSourceKind;
+    name: string;
+    isMale: boolean;
+    hardcore: boolean;
+    build: BuildInput;
+  }) =>
+    invoke<CharacterSummary>("create_character_from_build_cmd", {
+      saveRoot: params.saveRoot,
+      sourceKind: params.sourceKind,
+      name: params.name,
+      isMale: params.isMale,
+      hardcore: params.hardcore,
+      build: params.build,
+    }),
 
   listSoundtrackTracks: () => invoke<MusicTrack[]>("list_soundtrack_tracks"),
 

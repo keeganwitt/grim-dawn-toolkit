@@ -18,6 +18,7 @@ export interface CharacterSummary {
   hardcore: boolean;
   expansion_status: number;
   sha256: string;
+  parse_error?: string | null;
 }
 
 export interface SkillDef {
@@ -591,4 +592,72 @@ export interface TransmogQueryResult {
   total: number;
   unlocked_in_slot: number;
   items: TransmogCatalogItem[];
+}
+
+export type FactionAlignment = "friendly" | "hostile" | "both";
+
+export interface FactionStandingView {
+  index: number;
+  name: string;
+  alignment: FactionAlignment;
+  expansion: string;
+  value: number;
+  tier: string;
+  unlocked: boolean;
+  modified: boolean;
+  positive_boost: number;
+  negative_boost: number;
+}
+
+export interface FactionStandingUpdate {
+  index: number;
+  value: number;
+}
+
+export interface CollectionItemView {
+  id: string;
+  name: string;
+  slot: string;
+  rarity: string;
+  level_req: number;
+  unlocked: boolean;
+  icon_data_url: string | null;
+}
+
+export interface CollectionQueryResult {
+  file_path: string;
+  file_exists: boolean;
+  parse_warning?: string | null;
+  total_in_catalog: number;
+  total_unlocked: number;
+  total_matched: number;
+  items: CollectionItemView[];
+}
+
+export interface CrossCharItemHit {
+  owner_name: string;
+  hardcore: boolean;
+  source_kind: "equipped" | "bag" | "personal_stash" | "shared_stash";
+  location_label: string;
+  file_path: string;
+  container_index: number;
+  item_id: string;
+  display_name: string;
+  prefix_name: string | null;
+  suffix_name: string | null;
+  component_name: string | null;
+  augment_name: string | null;
+  slot: string;
+  rarity: string;
+  level_req: number;
+  stack_count: number;
+  icon_data_url: string | null;
+}
+
+export interface CrossCharSearchResult {
+  total_matches: number;
+  characters_scanned: number;
+  shared_stashes_scanned: number;
+  skipped_files?: string[];
+  hits: CrossCharItemHit[];
 }

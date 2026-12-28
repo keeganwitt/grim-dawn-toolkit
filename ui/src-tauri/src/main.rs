@@ -12,16 +12,29 @@ use gd_core::calc::{
     build_character_equipment_overview, calculate_build_with_icons, decode_build_share_code,
     encode_build_share_code,
 };
+use gd_core::character_ops::{
+    CloneCharacterRequest, CreateCharacterRequest, CreateFromBuildRequest, clone_character,
+    create_character_from_build, create_new_character, update_character_currency,
+};
+use gd_core::collections::{
+    CollectionQueryResult, query_blueprints_collection, query_illusions_collection,
+    set_blueprint_unlocked_with_backup, set_illusion_unlocked_with_backup,
+    unlock_all_blueprints_with_backup, unlock_all_illusions_with_backup,
+};
 use gd_core::discovery::{
     CharacterSummary, SaveRootCandidate, SaveSourceKind, detect_game_install_dirs,
     discover_save_roots, inspect_character_file, scan_characters,
 };
+use gd_core::factions::{
+    FactionStandingUpdate, FactionStandingView, apply_faction_updates_with_backup,
+    get_character_factions,
+};
 use gd_core::gamedata::GameDatabase;
 use gd_core::inventory::{
-    AffixOption, CharacterInventoryView, ContainerRef, CraftItemRequest, InventoryMutationResult,
-    SharedStashCandidate, SharedStashView, build_character_inventory_view, build_shared_stash_view,
-    craft_item_into_container, discover_shared_stashes, query_affixes, remove_item_from_container,
-    transfer_item_between_containers,
+    AffixOption, CharacterInventoryView, ContainerRef, CraftItemRequest, CrossCharSearchResult,
+    InventoryMutationResult, SharedStashCandidate, SharedStashView, build_character_inventory_view,
+    build_shared_stash_view, craft_item_into_container, discover_shared_stashes, query_affixes,
+    remove_item_from_container, search_all_inventories, transfer_item_between_containers,
 };
 use gd_core::mesh::{
     CharacterRenderScene, build_character_render_scene_with_options, build_speculative_render_scene,
@@ -1107,6 +1120,107 @@ async fn transfer_inventory_item(
 }
 
 #[tauri::command]
+async fn clone_character_cmd(
+    source_save_path: String,
+    source_kind: SaveSourceKind,
+    new_name: String,
+    hardcore: Option<bool>,
+    is_male: Option<bool>,
+    copy_world_progress: bool,
+    state: State<'_, AppState>,
+) -> Result<CharacterSummary, String> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let req = CloneCharacterRequest {
+            source_save_path: PathBuf::from(source_save_path),
+            new_name,
+            hardcore,
+            is_male,
+            copy_world_progress,
+        };
+        let dest = clone_character(&req, &backup_manager(&state.backup_root))
+            .map_err(|e| e.to_string())?;
+        inspect_character_file(&dest, source_kind).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn create_new_character_cmd(
+    save_root: String,
+    source_kind: SaveSourceKind,
+    name: String,
+    is_male: bool,
+    hardcore: bool,
+    level: u32,
+    state: State<'_, AppState>,
+) -> Result<CharacterSummary, String> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let db = state
+            .db
+            .lock()
+            .unwrap()
+            .clone()
+            .ok_or_else(|| "Game database not loaded.".to_string())?;
+        let req = CreateCharacterRequest {
+            name,
+            is_male,
+            hardcore,
+            level,
+        };
+        let dest = create_new_character(
+            &PathBuf::from(save_root),
+            &req,
+            &db,
+            &backup_manager(&state.backup_root),
+        )
+        .map_err(|e| e.to_string())?;
+        inspect_character_file(&dest, source_kind).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn create_character_from_build_cmd(
+    save_root: String,
+    source_kind: SaveSourceKind,
+    name: String,
+    is_male: bool,
+    hardcore: bool,
+    build: BuildInput,
+    state: State<'_, AppState>,
+) -> Result<CharacterSummary, String> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let db = state
+            .db
+            .lock()
+            .unwrap()
+            .clone()
+            .ok_or_else(|| "Game database not loaded.".to_string())?;
+        let req = CreateFromBuildRequest {
+            name,
+            is_male,
+            hardcore,
+            build,
+        };
+        let dest = create_character_from_build(
+            &PathBuf::from(save_root),
+            &req,
+            &db,
+            &backup_manager(&state.backup_root),
+        )
+        .map_err(|e| e.to_string())?;
+        inspect_character_file(&dest, source_kind).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 async fn rename_character(
     new_name: String,
     state: State<'_, AppState>,
@@ -1156,6 +1270,398 @@ async fn rename_character(
                 backups,
             },
         })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn update_character_currency_cmd(
+    money: u32,
+    tributes: Option<u32>,
+    state: State<'_, AppState>,
+) -> Result<ApplyResultPayload, String> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let db = state
+            .db
+            .lock()
+            .unwrap()
+            .clone()
+            .ok_or_else(|| "Game database not loaded.".to_string())?;
+        let summary = {
+            let guard = state.loaded_character.lock().unwrap();
+            let loaded = guard
+                .as_ref()
+                .ok_or_else(|| "No character is currently loaded.".to_string())?;
+            loaded.summary.clone()
+        };
+
+        let mgr = backup_manager(&state.backup_root);
+        let (backup, new_sha256) =
+            update_character_currency(&summary.save_path, &summary.sha256, money, tributes, &mgr)
+                .map_err(|e| e.to_string())?;
+
+        let refreshed_summary = inspect_character_file(&summary.save_path, summary.source_kind)
+            .map_err(|e| e.to_string())?;
+        let refreshed_save =
+            CharacterSave::from_file(&summary.save_path).map_err(|e| e.to_string())?;
+        let refreshed_draft = RespecDraft::from_character(&refreshed_save, &db);
+        let refreshed_preview = validate_respec(&refreshed_save, &refreshed_draft, &db);
+        let backups = mgr
+            .list_backups(&summary.save_path)
+            .map_err(|e| e.to_string())?;
+
+        *state.loaded_character.lock().unwrap() = Some(LoadedCharacterInternal {
+            summary: refreshed_summary.clone(),
+            save: refreshed_save,
+        });
+
+        Ok(ApplyResultPayload {
+            backup,
+            new_sha256,
+            loaded: LoadedCharacterPayload {
+                summary: refreshed_summary,
+                draft: refreshed_draft,
+                preview: refreshed_preview,
+                backups,
+            },
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn get_character_factions_cmd(
+    state: State<'_, AppState>,
+) -> Result<Vec<FactionStandingView>, String> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let guard = state.loaded_character.lock().unwrap();
+        let loaded = guard
+            .as_ref()
+            .ok_or_else(|| "No character is currently loaded.".to_string())?;
+        Ok(get_character_factions(&loaded.save))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn update_character_factions_cmd(
+    updates: Vec<FactionStandingUpdate>,
+    state: State<'_, AppState>,
+) -> Result<ApplyResultPayload, String> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let db = state
+            .db
+            .lock()
+            .unwrap()
+            .clone()
+            .ok_or_else(|| "Game database not loaded.".to_string())?;
+        let summary = {
+            let guard = state.loaded_character.lock().unwrap();
+            let loaded = guard
+                .as_ref()
+                .ok_or_else(|| "No character is currently loaded.".to_string())?;
+            loaded.summary.clone()
+        };
+
+        let mgr = backup_manager(&state.backup_root);
+        let (backup, new_sha256) = apply_faction_updates_with_backup(
+            &summary.save_path,
+            &summary.sha256,
+            &updates,
+            &mgr,
+        )
+        .map_err(|e| e.to_string())?;
+
+        let refreshed_summary = inspect_character_file(&summary.save_path, summary.source_kind)
+            .map_err(|e| e.to_string())?;
+        let refreshed_save =
+            CharacterSave::from_file(&summary.save_path).map_err(|e| e.to_string())?;
+        let refreshed_draft = RespecDraft::from_character(&refreshed_save, &db);
+        let refreshed_preview = validate_respec(&refreshed_save, &refreshed_draft, &db);
+        let backups = mgr
+            .list_backups(&summary.save_path)
+            .map_err(|e| e.to_string())?;
+
+        *state.loaded_character.lock().unwrap() = Some(LoadedCharacterInternal {
+            summary: refreshed_summary.clone(),
+            save: refreshed_save,
+        });
+
+        Ok(ApplyResultPayload {
+            backup,
+            new_sha256,
+            loaded: LoadedCharacterPayload {
+                summary: refreshed_summary,
+                draft: refreshed_draft,
+                preview: refreshed_preview,
+                backups,
+            },
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn default_expansion_status_for_db(db: &Option<GameDatabase>) -> u8 {
+    let Some(db) = db else {
+        return 3;
+    };
+    if db.expansions_detected.iter().any(|e| e.contains("Asterkarn")) {
+        7
+    } else if db.expansions_detected.iter().any(|e| e.contains("Forgotten")) {
+        3
+    } else if db.expansions_detected.iter().any(|e| e.contains("Malmouth")) {
+        1
+    } else {
+        0
+    }
+}
+
+#[tauri::command]
+async fn query_blueprints_cmd(
+    save_root: String,
+    hardcore: bool,
+    query: Option<String>,
+    rarity: Option<String>,
+    status_filter: Option<String>,
+    limit: Option<usize>,
+    offset: Option<usize>,
+    state: State<'_, AppState>,
+) -> Result<CollectionQueryResult, String> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let ref_db = state
+            .ref_db
+            .lock()
+            .unwrap()
+            .clone()
+            .ok_or_else(|| "Reference database not loaded.".to_string())?;
+        let game_dir = state.game_dir.lock().unwrap().clone();
+        query_blueprints_collection(
+            &PathBuf::from(save_root),
+            hardcore,
+            query.as_deref().unwrap_or(""),
+            rarity.as_deref(),
+            status_filter.as_deref(),
+            limit.unwrap_or(60),
+            offset.unwrap_or(0),
+            &ref_db,
+            game_dir.as_deref(),
+        )
+        .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn set_blueprint_unlocked_cmd(
+    save_root: String,
+    hardcore: bool,
+    blueprint_id: String,
+    unlocked: bool,
+    state: State<'_, AppState>,
+) -> Result<usize, String> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let exp = default_expansion_status_for_db(&state.db.lock().unwrap());
+        let mgr = backup_manager(&state.backup_root);
+        set_blueprint_unlocked_with_backup(
+            &PathBuf::from(save_root),
+            hardcore,
+            &blueprint_id,
+            unlocked,
+            exp,
+            &mgr,
+        )
+        .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn unlock_all_blueprints_cmd(
+    save_root: String,
+    hardcore: bool,
+    state: State<'_, AppState>,
+) -> Result<usize, String> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let ref_db = state
+            .ref_db
+            .lock()
+            .unwrap()
+            .clone()
+            .ok_or_else(|| "Reference database not loaded.".to_string())?;
+        let exp = default_expansion_status_for_db(&state.db.lock().unwrap());
+        let mgr = backup_manager(&state.backup_root);
+        unlock_all_blueprints_with_backup(&PathBuf::from(save_root), hardcore, &ref_db, exp, &mgr)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn query_illusions_collection_cmd(
+    save_root: String,
+    hardcore: bool,
+    slot: Option<String>,
+    query: Option<String>,
+    rarity: Option<String>,
+    status_filter: Option<String>,
+    limit: Option<usize>,
+    offset: Option<usize>,
+    state: State<'_, AppState>,
+) -> Result<CollectionQueryResult, String> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let ref_db = state
+            .ref_db
+            .lock()
+            .unwrap()
+            .clone()
+            .ok_or_else(|| "Reference database not loaded.".to_string())?;
+        let game_dir = state.game_dir.lock().unwrap().clone();
+        query_illusions_collection(
+            &PathBuf::from(save_root),
+            hardcore,
+            slot.as_deref(),
+            query.as_deref().unwrap_or(""),
+            rarity.as_deref(),
+            status_filter.as_deref(),
+            limit.unwrap_or(60),
+            offset.unwrap_or(0),
+            &ref_db,
+            game_dir.as_deref(),
+        )
+        .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn set_illusion_unlocked_cmd(
+    save_root: String,
+    hardcore: bool,
+    item_id: String,
+    slot: String,
+    unlocked: bool,
+    state: State<'_, AppState>,
+) -> Result<usize, String> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let exp = default_expansion_status_for_db(&state.db.lock().unwrap());
+        let mgr = backup_manager(&state.backup_root);
+        set_illusion_unlocked_with_backup(
+            &PathBuf::from(save_root),
+            hardcore,
+            &item_id,
+            &slot,
+            unlocked,
+            exp,
+            &mgr,
+        )
+        .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn unlock_all_illusions_cmd(
+    save_root: String,
+    hardcore: bool,
+    state: State<'_, AppState>,
+) -> Result<usize, String> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let ref_db = state
+            .ref_db
+            .lock()
+            .unwrap()
+            .clone()
+            .ok_or_else(|| "Reference database not loaded.".to_string())?;
+        let exp = default_expansion_status_for_db(&state.db.lock().unwrap());
+        let mgr = backup_manager(&state.backup_root);
+        unlock_all_illusions_with_backup(&PathBuf::from(save_root), hardcore, &ref_db, exp, &mgr)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn search_all_inventories_cmd(
+    save_root: String,
+    query: Option<String>,
+    slot: Option<String>,
+    rarity: Option<String>,
+    limit: Option<usize>,
+    state: State<'_, AppState>,
+) -> Result<CrossCharSearchResult, String> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let ref_db = state
+            .ref_db
+            .lock()
+            .unwrap()
+            .clone()
+            .ok_or_else(|| "Reference database not loaded.".to_string())?;
+        let game_dir = state.game_dir.lock().unwrap().clone();
+        Ok(search_all_inventories(
+            &PathBuf::from(save_root),
+            query.as_deref().unwrap_or(""),
+            slot.as_deref(),
+            rarity.as_deref(),
+            limit.unwrap_or(150),
+            &ref_db,
+            game_dir.as_deref(),
+        ))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn list_backups_for_path(
+    save_path: String,
+    state: State<'_, AppState>,
+) -> Result<Vec<BackupEntry>, String> {
+    let backup_root = state.backup_root.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        backup_manager(&backup_root)
+            .list_backups(&PathBuf::from(&save_path))
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn restore_backup_for_path(
+    save_path: String,
+    backup_id: String,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    let backup_root = state.backup_root.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = PathBuf::from(&save_path);
+        let current_sha = std::fs::read(&path)
+            .map(|b| gd_core::discovery::sha256_hex(&b))
+            .unwrap_or_default();
+        backup_manager(&backup_root)
+            .restore_backup(&path, &current_sha, &backup_id)
+            .map(|(_, new_sha)| new_sha)
+            .map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1268,6 +1774,21 @@ fn main() {
             remove_inventory_item,
             craft_inventory_item,
             transfer_inventory_item,
+            clone_character_cmd,
+            create_new_character_cmd,
+            create_character_from_build_cmd,
+            update_character_currency_cmd,
+            get_character_factions_cmd,
+            update_character_factions_cmd,
+            query_blueprints_cmd,
+            set_blueprint_unlocked_cmd,
+            unlock_all_blueprints_cmd,
+            query_illusions_collection_cmd,
+            set_illusion_unlocked_cmd,
+            unlock_all_illusions_cmd,
+            search_all_inventories_cmd,
+            list_backups_for_path,
+            restore_backup_for_path,
             rename_character,
             list_soundtrack_tracks,
             load_soundtrack_track,

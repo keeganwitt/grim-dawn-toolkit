@@ -6,8 +6,10 @@ import { BackupHistoryPanel } from "./components/BackupHistoryPanel";
 import { BuildCalculatorPanel } from "./components/BuildCalculatorPanel";
 import { CharacterGearPanel } from "./components/CharacterGearPanel";
 import { CharacterSidebar } from "./components/CharacterSidebar";
+import { CollectionsPanel } from "./components/CollectionsPanel";
 import { DatabasesPanel } from "./components/DatabasesPanel";
 import { DevotionsPanel } from "./components/DevotionsPanel";
+import { FactionsPanel } from "./components/FactionsPanel";
 import { InventoryStashPanel } from "./components/InventoryStashPanel";
 import { MasteryIcons } from "./components/MasteryIcons";
 import { ReviewApplyModal } from "./components/ReviewApplyModal";
@@ -16,6 +18,7 @@ import { SoundtrackPlayer } from "./components/SoundtrackPlayer";
 import { TransmogPanel } from "./components/TransmogPanel";
 import { WorldMapShrinesPanel } from "./components/WorldMapShrinesPanel";
 import type {
+  BackupEntry,
   CharacterSummary,
   GameDatabase,
   LoadedCharacterPayload,
@@ -25,8 +28,8 @@ import type {
   SaveSourceKind,
 } from "./types";
 
-type TopSection = "respec" | "calc" | "map_shrines" | "databases";
-type RespecTab = "gear" | "transmog" | "inventory" | "skills" | "attributes" | "devotions" | "history";
+type TopSection = "respec" | "collections" | "calc" | "map_shrines" | "databases";
+type RespecTab = "gear" | "transmog" | "inventory" | "factions" | "skills" | "attributes" | "devotions" | "history";
 
 export default function App() {
   const [database, setDatabase] = useState<GameDatabase | null>(null);
@@ -48,6 +51,10 @@ export default function App() {
   });
 
   const [loaded, setLoaded] = useState<LoadedCharacterPayload | null>(null);
+  const [unreadableChar, setUnreadableChar] = useState<{
+    summary: CharacterSummary;
+    backups: BackupEntry[];
+  } | null>(null);
   const [draft, setDraft] = useState<RespecDraft | null>(null);
   const [preview, setPreview] = useState<RespecPreview | null>(null);
 
@@ -58,6 +65,21 @@ export default function App() {
   const [renaming, setRenaming] = useState(false);
   const [restoringId, setRestoringId] = useState<string | null>(null);
   const [gameRunning, setGameRunning] = useState(false);
+
+  const [newCharOpen, setNewCharOpen] = useState(false);
+  const [newCharName, setNewCharName] = useState("");
+  const [newCharLevel, setNewCharLevel] = useState(1);
+  const [newCharMale, setNewCharMale] = useState(true);
+  const [newCharHardcore, setNewCharHardcore] = useState(false);
+  const [creatingChar, setCreatingChar] = useState(false);
+
+  const [cloneOpen, setCloneOpen] = useState(false);
+  const [cloneName, setCloneName] = useState("");
+  const [cloneHardcore, setCloneHardcore] = useState(false);
+  const [cloneMale, setCloneMale] = useState(true);
+  const [cloneCopyWorld, setCloneCopyWorld] = useState(true);
+  const [cloningChar, setCloningChar] = useState(false);
+
   const [statusMessage, setStatusMessage] = useState<{ kind: "ok" | "error"; text: string } | null>(
     null,
   );
@@ -166,6 +188,16 @@ export default function App() {
 
   const handleSelectCharacter = async (summary: CharacterSummary) => {
     setStatusMessage(null);
+    if (summary.parse_error) {
+      setLoaded(null);
+      setDraft(null);
+      setPreview(null);
+      setSection("respec");
+      const backups = await api.listBackupsForPath(summary.save_path).catch(() => []);
+      setUnreadableChar({ summary, backups });
+      return;
+    }
+    setUnreadableChar(null);
     try {
       const payload = await api.loadCharacter(summary.save_path, summary.source_kind);
       setLoaded(payload);
@@ -173,7 +205,38 @@ export default function App() {
       setPreview(payload.preview);
       setActiveTab("skills");
     } catch (err) {
+      const backups = await api.listBackupsForPath(summary.save_path).catch(() => []);
+      setLoaded(null);
+      setDraft(null);
+      setPreview(null);
+      setUnreadableChar({
+        summary: { ...summary, parse_error: String(err) },
+        backups,
+      });
+    }
+  };
+
+  const handleRestoreUnreadableBackup = async (backupId: string) => {
+    if (!unreadableChar || gameRunning) return;
+    setRestoringId(backupId);
+    setStatusMessage(null);
+    try {
+      await api.restoreBackupForPath(unreadableChar.summary.save_path, backupId);
+      setStatusMessage({
+        kind: "ok",
+        text: `Restored backup ${backupId} for ${unreadableChar.summary.name}. Reloading character…`,
+      });
+      if (activeRootPath) {
+        await scanRoot(activeRootPath, activeRootKind);
+      }
+      await handleSelectCharacter({
+        ...unreadableChar.summary,
+        parse_error: null,
+      });
+    } catch (err) {
       setStatusMessage({ kind: "error", text: String(err) });
+    } finally {
+      setRestoringId(null);
     }
   };
 
@@ -243,6 +306,79 @@ export default function App() {
     }
   };
 
+  const handleOpenCloneModal = () => {
+    if (!loaded) return;
+    setCloneName(`${loaded.summary.name} Copy`.slice(0, 32));
+    setCloneHardcore(loaded.summary.hardcore);
+    setCloneMale(true);
+    setCloneCopyWorld(true);
+    setCloneOpen(true);
+  };
+
+  const handleCreateNewCharacter = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeRootPath || !newCharName.trim() || gameRunning || creatingChar) return;
+    setCreatingChar(true);
+    setStatusMessage(null);
+    try {
+      const created = await api.createNewCharacter({
+        saveRoot: activeRootPath,
+        sourceKind: activeRootKind,
+        name: newCharName.trim(),
+        isMale: newCharMale,
+        hardcore: newCharHardcore,
+        level: Math.max(1, Math.min(100, newCharLevel || 1)),
+      });
+      setNewCharOpen(false);
+      setNewCharName("");
+      await scanRoot(activeRootPath, activeRootKind);
+      await handleSelectCharacter(created);
+      setSection("respec");
+      setActiveTab("gear");
+      setStatusMessage({
+        kind: "ok",
+        text: `Created new Level ${created.level} character "${created.name}".`,
+      });
+    } catch (err) {
+      setStatusMessage({ kind: "error", text: String(err) });
+    } finally {
+      setCreatingChar(false);
+    }
+  };
+
+  const handleCloneCharacter = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!loaded || !cloneName.trim() || gameRunning || cloningChar) return;
+    setCloningChar(true);
+    setStatusMessage(null);
+    try {
+      const cloned = await api.cloneCharacter({
+        sourceSavePath: loaded.summary.save_path,
+        sourceKind: loaded.summary.source_kind,
+        newName: cloneName.trim(),
+        hardcore: cloneHardcore,
+        isMale: cloneMale,
+        copyWorldProgress: cloneCopyWorld,
+      });
+      setCloneOpen(false);
+      if (activeRootPath) {
+        await scanRoot(activeRootPath, activeRootKind);
+      }
+      await handleSelectCharacter(cloned);
+      setSection("respec");
+      setStatusMessage({
+        kind: "ok",
+        text: `Cloned "${loaded.summary.name}" into "${cloned.name}"${
+          cloned.hardcore ? " (Hardcore)" : " (Softcore)"
+        }.`,
+      });
+    } catch (err) {
+      setStatusMessage({ kind: "error", text: String(err) });
+    } finally {
+      setCloningChar(false);
+    }
+  };
+
   const handleRestore = async (backupId: string) => {
     setRestoringId(backupId);
     setStatusMessage(null);
@@ -276,10 +412,19 @@ export default function App() {
         characters={characters}
         selectedCharPath={loaded?.summary.save_path ?? null}
         loadingChars={loadingChars}
+        gameRunning={gameRunning}
         onPickGameDir={handlePickGameDir}
         onSelectRoot={scanRoot}
         onPickCustomSaveDir={handlePickCustomSaveDir}
         onSelectCharacter={handleSelectCharacter}
+        onOpenNewCharacter={() => {
+          setNewCharName("");
+          setNewCharLevel(1);
+          setNewCharMale(true);
+          setNewCharHardcore(false);
+          setNewCharOpen(true);
+        }}
+        onOpenCloneCharacter={handleOpenCloneModal}
       />
 
       <main className="main-pane">
@@ -292,10 +437,16 @@ export default function App() {
               Character Respec
             </button>
             <button
+              className={section === "collections" ? "primary" : ""}
+              onClick={() => setSection("collections")}
+            >
+              Blueprints &amp; Illusions
+            </button>
+            <button
               className={section === "calc" ? "primary" : ""}
               onClick={() => setSection("calc")}
             >
-              Build Calculator
+              Build Planner
             </button>
             <button
               className={section === "map_shrines" ? "primary" : ""}
@@ -379,6 +530,12 @@ export default function App() {
                 Inventory &amp; Stash
               </button>
               <button
+                className={`tab-btn ${activeTab === "factions" ? "active" : ""}`}
+                onClick={() => setActiveTab("factions")}
+              >
+                Factions
+              </button>
+              <button
                 className={`tab-btn ${activeTab === "skills" ? "active" : ""}`}
                 onClick={() => setActiveTab("skills")}
               >
@@ -453,15 +610,79 @@ export default function App() {
                 </div>
               </div>
             </div>
+          ) : !database ? (
+            <div className="empty-state">
+              <div className="panel-card" style={{ maxWidth: 540, width: "100%", textAlign: "left" }}>
+                <h2 style={{ margin: "0 0 8px", color: "var(--gold)" }}>
+                  Grim Dawn Installation Not Found
+                </h2>
+                <p style={{ margin: "0 0 12px", fontSize: 13, color: "var(--text-muted)" }}>
+                  Grim Dawn Toolkit reads masteries, items, monsters, maps, audio, and 3D models
+                  directly from your local Grim Dawn installation (<code>database/database.arz</code>
+                  ). If Grim Dawn is installed in a custom Steam/GOG folder or on another drive,
+                  select it below.
+                </p>
+                <div className="btn-row">
+                  <button type="button" className="primary" onClick={() => void handlePickGameDir()}>
+                    Select Grim Dawn Folder…
+                  </button>
+                  <button type="button" onClick={() => void handlePickCustomSaveDir()}>
+                    Browse Save Folder…
+                  </button>
+                </div>
+              </div>
+            </div>
           ) : (
             section === "respec" &&
-            (!loaded || !draft || !preview || !database ? (
+            (unreadableChar ? (
+              <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+                <div className="panel-card">
+                  <h2 style={{ margin: "0 0 6px", color: "var(--err, #f28b82)" }}>
+                    Unable to Load Character: {unreadableChar.summary.name}
+                  </h2>
+                  <p style={{ margin: "0 0 10px", fontSize: 13, color: "var(--text-muted)" }}>
+                    This save file could not be parsed. It may be corrupted, truncated, or saved by
+                    a newer Grim Dawn expansion/patch version than this build supports.
+                  </p>
+                  <div style={{ fontSize: 12, marginBottom: 8 }}>
+                    File: <code>{unreadableChar.summary.save_path}</code>
+                  </div>
+                  <pre
+                    style={{
+                      background: "#0d1016",
+                      border: "1px solid var(--border)",
+                      borderRadius: 6,
+                      padding: 10,
+                      fontSize: 12,
+                      whiteSpace: "pre-wrap",
+                      wordBreak: "break-word",
+                      margin: "0 0 12px",
+                      color: "#f28b82",
+                    }}
+                  >
+                    {unreadableChar.summary.parse_error}
+                  </pre>
+                  <button
+                    type="button"
+                    onClick={() => void handleSelectCharacter({ ...unreadableChar.summary, parse_error: null })}
+                  >
+                    Retry Loading Save
+                  </button>
+                </div>
+                <BackupHistoryPanel
+                  backups={unreadableChar.backups}
+                  restoringId={restoringId}
+                  gameRunning={gameRunning}
+                  onRestore={handleRestoreUnreadableBackup}
+                />
+              </div>
+            ) : !loaded || !draft || !preview ? (
               <div className="empty-state">
                 <h2>Select a character to begin respeccing</h2>
                 <p>
                   Choose a character from the sidebar, or switch to{" "}
                   <strong>Databases</strong>, <strong>Shrines &amp; World Map</strong>, or{" "}
-                  <strong>Build Calculator</strong> above to explore your local Grim Dawn data.
+                  <strong>Build Planner</strong> above to explore your local Grim Dawn data.
                 </p>
               </div>
             ) : (
@@ -483,12 +704,39 @@ export default function App() {
                     renaming={renaming}
                     gameRunning={gameRunning}
                     onRename={handleRename}
+                    onUpdateCurrency={async (money, tributes) => {
+                      const result = await api.updateCharacterCurrency(money, tributes);
+                      setLoaded(result.loaded);
+                      setDraft(result.loaded.draft);
+                      setPreview(result.loaded.preview);
+                      setStatusMessage({
+                        kind: "ok",
+                        text: `Updated Iron Bits to ${money.toLocaleString()} (backup created).`,
+                      });
+                      if (activeRootPath) {
+                        void scanRoot(activeRootPath, activeRootKind);
+                      }
+                    }}
+                    onInventoryMutated={(refreshed, message) => {
+                      if (refreshed) {
+                        setLoaded(refreshed);
+                        setDraft(refreshed.draft);
+                        setPreview(refreshed.preview);
+                      }
+                      setStatusMessage({ kind: "ok", text: message });
+                      if (activeRootPath) {
+                        void scanRoot(activeRootPath, activeRootKind);
+                      }
+                    }}
+                    onOpenClone={handleOpenCloneModal}
                     onOpenInventoryTab={() => setActiveTab("inventory")}
                   />
                 )}
 
                 {activeTab === "transmog" && (
                   <TransmogPanel
+                    database={database}
+                    masteryIndices={draft.selected_masteries}
                     characterSha={loaded.summary.sha256}
                     gameRunning={gameRunning}
                     onApplied={(result, message) => {
@@ -515,6 +763,22 @@ export default function App() {
                         setDraft(refreshed.draft);
                         setPreview(refreshed.preview);
                       }
+                      setStatusMessage({ kind: "ok", text: message });
+                      if (activeRootPath) {
+                        void scanRoot(activeRootPath, activeRootKind);
+                      }
+                    }}
+                  />
+                )}
+
+                {activeTab === "factions" && (
+                  <FactionsPanel
+                    characterSha={loaded.summary.sha256}
+                    gameRunning={gameRunning}
+                    onApplied={(result, message) => {
+                      setLoaded(result.loaded);
+                      setDraft(result.loaded.draft);
+                      setPreview(result.loaded.preview);
                       setStatusMessage({ kind: "ok", text: message });
                       if (activeRootPath) {
                         void scanRoot(activeRootPath, activeRootKind);
@@ -562,19 +826,44 @@ export default function App() {
             ))
           )}
 
-          {!booting && section === "calc" && (
+          {!booting && database && section === "collections" && (
+            <CollectionsPanel
+              activeRootPath={activeRootPath}
+              defaultHardcore={loaded?.summary.hardcore ?? false}
+              gameRunning={gameRunning}
+              onStatusMessage={(kind, text) => setStatusMessage({ kind, text })}
+            />
+          )}
+
+          {!booting && database && section === "calc" && (
             <BuildCalculatorPanel
               database={database}
               loadedCharacterName={loaded?.summary.name ?? null}
               currentDraft={draft}
+              activeRootPath={activeRootPath}
+              activeRootKind={activeRootKind}
+              gameRunning={gameRunning}
+              onCharacterCreated={(created) => {
+                if (activeRootPath) {
+                  void scanRoot(activeRootPath, activeRootKind);
+                }
+                void handleSelectCharacter(created).then(() => {
+                  setSection("respec");
+                  setActiveTab("gear");
+                  setStatusMessage({
+                    kind: "ok",
+                    text: `Created character "${created.name}" from your speculative build.`,
+                  });
+                });
+              }}
             />
           )}
 
-          {!booting && section === "map_shrines" && (
+          {!booting && database && section === "map_shrines" && (
             <WorldMapShrinesPanel loadedCharacterName={loaded?.summary.name ?? null} />
           )}
 
-          {!booting && section === "databases" && <DatabasesPanel />}
+          {!booting && database && section === "databases" && <DatabasesPanel />}
         </div>
 
         {reviewOpen && loaded && preview && (
@@ -586,6 +875,149 @@ export default function App() {
             onConfirm={handleApply}
             onClose={() => setReviewOpen(false)}
           />
+        )}
+
+        {newCharOpen && (
+          <div className="modal-backdrop" onClick={() => setNewCharOpen(false)}>
+            <div className="modal" onClick={(e) => e.stopPropagation()}>
+              <h3>Create New Character</h3>
+              <form
+                onSubmit={(e) => void handleCreateNewCharacter(e)}
+                style={{ display: "flex", flexDirection: "column", gap: 12 }}
+              >
+                <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 13 }}>
+                  Character Name
+                  <input
+                    type="text"
+                    maxLength={32}
+                    value={newCharName}
+                    onChange={(e) => setNewCharName(e.target.value)}
+                    placeholder="Enter character name"
+                    autoFocus
+                  />
+                </label>
+                <div className="btn-row" style={{ alignItems: "center" }}>
+                  <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 13 }}>
+                    Starting Level:
+                    <input
+                      type="number"
+                      min={1}
+                      max={100}
+                      value={newCharLevel}
+                      onChange={(e) => setNewCharLevel(Number(e.target.value) || 1)}
+                      style={{ width: 72 }}
+                    />
+                  </label>
+                  <div className="mode-toggle" role="group" aria-label="Character gender">
+                    <button
+                      type="button"
+                      className={`mode-toggle-btn ${newCharMale ? "active" : ""}`}
+                      onClick={() => setNewCharMale(true)}
+                    >
+                      ♂ Male
+                    </button>
+                    <button
+                      type="button"
+                      className={`mode-toggle-btn ${!newCharMale ? "active" : ""}`}
+                      onClick={() => setNewCharMale(false)}
+                    >
+                      ♀ Female
+                    </button>
+                  </div>
+                  <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 13 }}>
+                    <input
+                      type="checkbox"
+                      checked={newCharHardcore}
+                      onChange={(e) => setNewCharHardcore(e.target.checked)}
+                    />
+                    Hardcore
+                  </label>
+                </div>
+                <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+                  <button type="button" onClick={() => setNewCharOpen(false)} disabled={creatingChar}>
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    className="primary"
+                    disabled={!newCharName.trim() || gameRunning || creatingChar}
+                  >
+                    {creatingChar ? "Creating…" : "Create Character"}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+
+        {cloneOpen && loaded && (
+          <div className="modal-backdrop" onClick={() => setCloneOpen(false)}>
+            <div className="modal" onClick={(e) => e.stopPropagation()}>
+              <h3>Clone Character — {loaded.summary.name}</h3>
+              <form
+                onSubmit={(e) => void handleCloneCharacter(e)}
+                style={{ display: "flex", flexDirection: "column", gap: 12 }}
+              >
+                <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 13 }}>
+                  New Character Name
+                  <input
+                    type="text"
+                    maxLength={32}
+                    value={cloneName}
+                    onChange={(e) => setCloneName(e.target.value)}
+                    placeholder="Enter cloned character name"
+                    autoFocus
+                  />
+                </label>
+                <div className="btn-row" style={{ alignItems: "center" }}>
+                  <div className="mode-toggle" role="group" aria-label="Cloned character gender">
+                    <button
+                      type="button"
+                      className={`mode-toggle-btn ${cloneMale ? "active" : ""}`}
+                      onClick={() => setCloneMale(true)}
+                    >
+                      ♂ Male
+                    </button>
+                    <button
+                      type="button"
+                      className={`mode-toggle-btn ${!cloneMale ? "active" : ""}`}
+                      onClick={() => setCloneMale(false)}
+                    >
+                      ♀ Female
+                    </button>
+                  </div>
+                  <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 13 }}>
+                    <input
+                      type="checkbox"
+                      checked={cloneHardcore}
+                      onChange={(e) => setCloneHardcore(e.target.checked)}
+                    />
+                    Hardcore
+                  </label>
+                </div>
+                <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 13 }}>
+                  <input
+                    type="checkbox"
+                    checked={cloneCopyWorld}
+                    onChange={(e) => setCloneCopyWorld(e.target.checked)}
+                  />
+                  Copy quest, riftgate, and map fog-of-war progress
+                </label>
+                <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+                  <button type="button" onClick={() => setCloneOpen(false)} disabled={cloningChar}>
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    className="primary"
+                    disabled={!cloneName.trim() || gameRunning || cloningChar}
+                  >
+                    {cloningChar ? "Cloning…" : "Clone Character"}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
         )}
 
         <SoundtrackPlayer activeGameDir={activeGameDir} />

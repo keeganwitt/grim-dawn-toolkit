@@ -3,11 +3,13 @@ import { api } from "../api";
 import type {
   BuildInput,
   CalculatedBuild,
+  CharacterSummary,
   Difficulty,
   GameDatabase,
   ItemEntry,
   RespecDraft,
   RespecPreview,
+  SaveSourceKind,
 } from "../types";
 import { AttributesPanel } from "./AttributesPanel";
 import { Character3DViewer } from "./Character3DViewer";
@@ -47,6 +49,10 @@ interface BuildCalculatorPanelProps {
   database: GameDatabase | null;
   loadedCharacterName: string | null;
   currentDraft: RespecDraft | null;
+  activeRootPath: string | null;
+  activeRootKind: SaveSourceKind;
+  gameRunning: boolean;
+  onCharacterCreated: (summary: CharacterSummary) => void;
 }
 
 function createBlankBuild(): BuildInput {
@@ -71,6 +77,10 @@ export function BuildCalculatorPanel({
   database,
   loadedCharacterName,
   currentDraft,
+  activeRootPath,
+  activeRootKind,
+  gameRunning,
+  onCharacterCreated,
 }: BuildCalculatorPanelProps) {
   const [buildTitle, setBuildTitle] = useState("Speculative Lv 100 Build");
   const [buildInput, setBuildInput] = useState<BuildInput>(() => createBlankBuild());
@@ -94,7 +104,36 @@ export function BuildCalculatorPanel({
   const [shareError, setShareError] = useState<string | null>(null);
   const [copiedCode, setCopiedCode] = useState(false);
 
+  const [spawnOpen, setSpawnOpen] = useState(false);
+  const [spawnName, setSpawnName] = useState("");
+  const [spawnHardcore, setSpawnHardcore] = useState(false);
+  const [spawning, setSpawning] = useState(false);
+
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const handleSpawnCharacterFromBuild = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeRootPath || !spawnName.trim() || gameRunning || spawning) return;
+    setSpawning(true);
+    setError(null);
+    try {
+      const created = await api.createCharacterFromBuild({
+        saveRoot: activeRootPath,
+        sourceKind: activeRootKind,
+        name: spawnName.trim(),
+        isMale: specIsMale,
+        hardcore: spawnHardcore,
+        build: buildInput,
+      });
+      setSpawnOpen(false);
+      setSpawnName("");
+      onCharacterCreated(created);
+    } catch (err) {
+      setError(String(err));
+    } finally {
+      setSpawning(false);
+    }
+  };
 
   useEffect(() => {
     if (!shareOpen) return;
@@ -449,6 +488,21 @@ export function BuildCalculatorPanel({
           )}
           <button
             type="button"
+            disabled={!activeRootPath || gameRunning}
+            title={
+              gameRunning
+                ? "Close Grim Dawn before creating a character"
+                : "Create a new playable character from this speculative build"
+            }
+            onClick={() => {
+              setSpawnName(buildTitle.replace(/[^a-zA-Z0-9 _-]/g, "").slice(0, 28) || "NewHero");
+              setSpawnOpen(true);
+            }}
+          >
+            Create Character…
+          </button>
+          <button
+            type="button"
             className="primary"
             onClick={() => {
               setImportCode("");
@@ -542,23 +596,41 @@ export function BuildCalculatorPanel({
                     Click a slot to manage Item / Component / Augment · Double-click any slot to pick an item
                   </span>
                 </div>
-                {Object.keys(buildInput.equipped_items).length > 0 && (
-                  <button
-                    type="button"
-                    className="danger"
-                    style={{ padding: "4px 10px", fontSize: 12 }}
-                    onClick={() =>
-                      setBuildInput((p) => ({
-                        ...p,
-                        equipped_items: {},
-                        slot_components: {},
-                        slot_augments: {},
-                      }))
-                    }
-                  >
-                    Clear All Gear
-                  </button>
-                )}
+                <div className="btn-row" style={{ alignItems: "center" }}>
+                  <div className="mode-toggle" role="group" aria-label="3D model gender">
+                    <button
+                      type="button"
+                      className={`mode-toggle-btn ${specIsMale ? "active" : ""}`}
+                      onClick={() => setSpecIsMale(true)}
+                    >
+                      ♂ Male
+                    </button>
+                    <button
+                      type="button"
+                      className={`mode-toggle-btn ${!specIsMale ? "active" : ""}`}
+                      onClick={() => setSpecIsMale(false)}
+                    >
+                      ♀ Female
+                    </button>
+                  </div>
+                  {Object.keys(buildInput.equipped_items).length > 0 && (
+                    <button
+                      type="button"
+                      className="danger"
+                      style={{ padding: "4px 10px", fontSize: 12 }}
+                      onClick={() =>
+                        setBuildInput((p) => ({
+                          ...p,
+                          equipped_items: {},
+                          slot_components: {},
+                          slot_augments: {},
+                        }))
+                      }
+                    >
+                      Clear All Gear
+                    </button>
+                  )}
+                </div>
               </div>
 
               <div className="planner-paperdoll-wrap">
@@ -599,6 +671,10 @@ export function BuildCalculatorPanel({
                         equippedItems: buildInput.equipped_items,
                       }}
                       embedded
+                      database={database}
+                      masteryIndices={buildInput.draft.selected_masteries}
+                      className={sheet?.class_name ?? preview?.diff.class_name_after ?? "Classless"}
+                      characterName={`Level ${buildInput.level} Build`}
                     />
 
                     <div className="gd-paperdoll-belt-row">
@@ -908,6 +984,73 @@ export function BuildCalculatorPanel({
           )}
         </aside>
       </div>
+
+      {spawnOpen && (
+        <div className="modal-backdrop" onClick={() => setSpawnOpen(false)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <h3>Create Playable Character from Build</h3>
+            <p style={{ margin: 0, fontSize: 12.5, color: "var(--text-muted)" }}>
+              Creates a new <code>_&lt;Name&gt;/player.gdc</code> in your active save folder with
+              this build&apos;s level, difficulty, masteries, skills, attributes, devotions, and
+              equipped gear (including components &amp; augments).
+            </p>
+            <form
+              onSubmit={(e) => void handleSpawnCharacterFromBuild(e)}
+              style={{ display: "flex", flexDirection: "column", gap: 12 }}
+            >
+              <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 13 }}>
+                Character Name
+                <input
+                  type="text"
+                  maxLength={32}
+                  value={spawnName}
+                  onChange={(e) => setSpawnName(e.target.value)}
+                  placeholder="Enter new character name"
+                  autoFocus
+                />
+              </label>
+              <div className="btn-row" style={{ alignItems: "center" }}>
+                <div className="mode-toggle" role="group" aria-label="Character gender">
+                  <button
+                    type="button"
+                    className={`mode-toggle-btn ${specIsMale ? "active" : ""}`}
+                    onClick={() => setSpecIsMale(true)}
+                  >
+                    ♂ Male
+                  </button>
+                  <button
+                    type="button"
+                    className={`mode-toggle-btn ${!specIsMale ? "active" : ""}`}
+                    onClick={() => setSpecIsMale(false)}
+                  >
+                    ♀ Female
+                  </button>
+                </div>
+                <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 13 }}>
+                  <input
+                    type="checkbox"
+                    checked={spawnHardcore}
+                    onChange={(e) => setSpawnHardcore(e.target.checked)}
+                  />
+                  Hardcore
+                </label>
+              </div>
+              <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+                <button type="button" onClick={() => setSpawnOpen(false)} disabled={spawning}>
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="primary"
+                  disabled={!spawnName.trim() || gameRunning || spawning}
+                >
+                  {spawning ? "Creating…" : "Create Character"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {shareOpen && (
         <div className="modal-backdrop" onClick={() => setShareOpen(false)}>

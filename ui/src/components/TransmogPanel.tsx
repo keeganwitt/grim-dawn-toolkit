@@ -4,12 +4,15 @@ import type {
   ApplyResultPayload,
   CharacterEquipmentOverview,
   EquippedSlotView,
+  GameDatabase,
   TransmogCatalogItem,
 } from "../types";
 import { Character3DViewer } from "./Character3DViewer";
 import { rarityClass } from "./ItemGrid";
 
 interface TransmogPanelProps {
+  database?: GameDatabase | null;
+  masteryIndices?: number[];
   characterSha: string;
   gameRunning: boolean;
   onApplied: (result: ApplyResultPayload, message: string) => void;
@@ -19,7 +22,13 @@ const ARMOR_SLOTS = ["Head", "Shoulders", "Chest", "Hands", "Legs", "Feet"] as c
 const RARITIES = ["", "Legendary", "Epic", "Rare", "Magical", "Common"];
 const PAGE_SIZE = 36;
 
-export function TransmogPanel({ characterSha, gameRunning, onApplied }: TransmogPanelProps) {
+export function TransmogPanel({
+  database = null,
+  masteryIndices,
+  characterSha,
+  gameRunning,
+  onApplied,
+}: TransmogPanelProps) {
   const [overview, setOverview] = useState<CharacterEquipmentOverview | null>(null);
   const [weaponSet, setWeaponSet] = useState<1 | 2>(1);
   const [selectedSlot, setSelectedSlot] = useState<string>("Head");
@@ -204,6 +213,10 @@ export function TransmogPanel({ characterSha, gameRunning, onApplied }: Transmog
             weaponSet={weaponSet}
             transmuteOverrides={pendingCount > 0 ? staged : undefined}
             embedded
+            database={database}
+            masteryIndices={masteryIndices}
+            className={overview?.class_name}
+            characterName={overview?.name}
           />
         </div>
 

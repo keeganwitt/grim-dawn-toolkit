@@ -34,6 +34,8 @@ pub struct CharacterSummary {
     pub hardcore: bool,
     pub expansion_status: u8,
     pub sha256: String,
+    #[serde(default)]
+    pub parse_error: Option<String>,
 }
 
 pub fn sha256_hex(bytes: &[u8]) -> String {
@@ -175,24 +177,65 @@ pub fn scan_characters(root: impl AsRef<Path>, source_kind: SaveSourceKind) -> R
     let mut results = Vec::new();
 
     if root.join("player.gdc").is_file() {
-        if let Ok(summary) = inspect_character_file(&root.join("player.gdc"), source_kind.clone()) {
-            results.push(summary);
-        }
+        results.push(inspect_character_or_unreadable(
+            &root.join("player.gdc"),
+            source_kind,
+        ));
         return Ok(results);
     }
 
     for entry in std::fs::read_dir(root)? {
         let entry = entry?;
         let candidate = entry.path().join("player.gdc");
-        if candidate.is_file()
-            && let Ok(summary) = inspect_character_file(&candidate, source_kind.clone())
-        {
-            results.push(summary);
+        if candidate.is_file() {
+            results.push(inspect_character_or_unreadable(
+                &candidate,
+                source_kind.clone(),
+            ));
         }
     }
 
-    results.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    results.sort_by(|a, b| {
+        a.parse_error
+            .is_some()
+            .cmp(&b.parse_error.is_some())
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
     Ok(results)
+}
+
+fn inspect_character_or_unreadable(path: &Path, source_kind: SaveSourceKind) -> CharacterSummary {
+    match inspect_character_file(path, source_kind.clone()) {
+        Ok(summary) => summary,
+        Err(err) => {
+            let folder_name = path
+                .parent()
+                .and_then(|p| p.file_name())
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "Unknown".to_string());
+            let display_name = folder_name.trim_start_matches('_').to_string();
+            let sha256 = std::fs::read(path)
+                .map(|b| sha256_hex(&b))
+                .unwrap_or_default();
+            CharacterSummary {
+                id: path.to_string_lossy().into_owned(),
+                folder_name,
+                save_path: path.to_path_buf(),
+                source_kind,
+                name: if display_name.is_empty() {
+                    "Unreadable Character".to_string()
+                } else {
+                    display_name
+                },
+                level: 0,
+                class_id: String::new(),
+                hardcore: false,
+                expansion_status: 0,
+                sha256,
+                parse_error: Some(err.to_string()),
+            }
+        }
+    }
 }
 
 pub fn inspect_character_file(path: &Path, source_kind: SaveSourceKind) -> Result<CharacterSummary> {
@@ -215,5 +258,6 @@ pub fn inspect_character_file(path: &Path, source_kind: SaveSourceKind) -> Resul
         hardcore: save.header.hardcore != 0,
         expansion_status: save.header.expansion_status,
         sha256,
+        parse_error: None,
     })
 }

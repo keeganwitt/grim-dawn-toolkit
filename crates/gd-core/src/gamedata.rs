@@ -139,16 +139,19 @@ impl GameDatabase {
             ),
         ];
 
-        for (label, arz_rel, arc_rel, pct) in layers {
+        for (idx, (label, arz_rel, arc_rel, pct)) in layers.into_iter().enumerate() {
             let arz_path = root.join(arz_rel);
             if arz_path.is_file() {
                 on_progress(pct, &format!("Reading {label} database…"));
-                expansions_detected.push(label.to_string());
-                load_arz_filtered(&arz_path, &mut records)?;
+                match load_arz_filtered(&arz_path, &mut records) {
+                    Ok(()) => expansions_detected.push(label.to_string()),
+                    Err(err) if idx == 0 => return Err(err),
+                    Err(_) => {}
+                }
             }
             let arc_path = root.join(arc_rel);
             if arc_path.is_file() {
-                load_text_arc(&arc_path, &mut tags)?;
+                let _ = load_text_arc(&arc_path, &mut tags);
             }
         }
 

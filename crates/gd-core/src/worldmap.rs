@@ -117,16 +117,16 @@ pub fn load_world_map(game_dir: &Path, cache_dir: Option<&Path>) -> Result<World
         return Ok(cached);
     }
 
-    let tags = load_all_text_tags(game_dir)?;
+    let tags = load_all_text_tags(game_dir).unwrap_or_default();
     let mut records: HashMap<String, DbrRecord> = HashMap::new();
     for (_, arz_rel, _, _) in EXPANSION_LAYERS {
         let arz_path = game_dir.join(arz_rel);
         if arz_path.is_file() {
-            load_arz_records_where(
+            let _ = load_arz_records_where(
                 &arz_path,
                 |n| n.starts_with("records/ui/riftgatemap/"),
                 &mut records,
-            )?;
+            );
         }
     }
 
@@ -134,11 +134,11 @@ pub fn load_world_map(game_dir: &Path, cache_dir: Option<&Path>) -> Result<World
     for (_, _, _, ui_rel) in EXPANSION_LAYERS {
         let ui_path = game_dir.join(ui_rel);
         if ui_path.is_file() {
-            load_arc_entries_where(
+            let _ = load_arc_entries_where(
                 &ui_path,
                 |n| n.contains("riftgate_mapsection") && n.ends_with(".tex"),
                 &mut tex_entries,
-            )?;
+            );
         }
     }
 

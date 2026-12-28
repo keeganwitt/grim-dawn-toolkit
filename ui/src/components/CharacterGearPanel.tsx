@@ -4,12 +4,16 @@ import type {
   CalculatedBuild,
   CharacterEquipmentOverview,
   CharacterInventoryView,
+  ContainerRef,
+  CraftItemRequest,
   EquippedSlotView,
   GameDatabase,
   GridItemView,
+  LoadedCharacterPayload,
   StatBlock,
 } from "../types";
 import { Character3DViewer } from "./Character3DViewer";
+import { CraftItemModal } from "./CraftItemModal";
 import { ItemGrid, rarityClass } from "./ItemGrid";
 import { MasteryIcons } from "./MasteryIcons";
 
@@ -20,6 +24,9 @@ interface CharacterGearPanelProps {
   renaming: boolean;
   gameRunning: boolean;
   onRename: (newName: string) => Promise<void>;
+  onUpdateCurrency: (money: number, tributes: number) => Promise<void>;
+  onInventoryMutated: (refreshed: LoadedCharacterPayload | null, message: string) => void;
+  onOpenClone: () => void;
   onOpenInventoryTab: () => void;
 }
 
@@ -102,6 +109,9 @@ export function CharacterGearPanel({
   renaming,
   gameRunning,
   onRename,
+  onUpdateCurrency,
+  onInventoryMutated,
+  onOpenClone,
   onOpenInventoryTab,
 }: CharacterGearPanelProps) {
   const [overview, setOverview] = useState<CharacterEquipmentOverview | null>(null);
@@ -115,6 +125,12 @@ export function CharacterGearPanel({
 
   const [editingName, setEditingName] = useState(false);
   const [nameInput, setNameInput] = useState("");
+  const [editingCurrency, setEditingCurrency] = useState(false);
+  const [moneyInput, setMoneyInput] = useState(0);
+  const [tributesInput, setTributesInput] = useState(0);
+  const [savingCurrency, setSavingCurrency] = useState(false);
+  const [craftOpen, setCraftOpen] = useState(false);
+  const [crafting, setCrafting] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -133,6 +149,8 @@ export function CharacterGearPanel({
         setInventory(invRes);
         setSheet(calcRes);
         setNameInput(eqRes.name);
+        setMoneyInput(eqRes.money);
+        setTributesInput(eqRes.tributes);
         setWeaponSet(eqRes.use_alternate_weapons ? 2 : 1);
         setExtraBagIndex(invRes.bags.length > 1 ? 1 : 0);
         const firstEquipped = eqRes.slots.find((s) => s.item_id !== null);
@@ -274,7 +292,15 @@ export function CharacterGearPanel({
               </div>
             </div>
 
-            <Character3DViewer characterSha={characterSha} weaponSet={weaponSet} embedded />
+            <Character3DViewer
+              characterSha={characterSha}
+              weaponSet={weaponSet}
+              embedded
+              database={database}
+              masteryIndices={masteryIndices}
+              className={overview.class_name}
+              characterName={overview.name}
+            />
 
             <div className="gd-paperdoll-belt-row">
               {renderPaperdollSlot("Relic", "slot-small", "Relic")}
@@ -305,18 +331,29 @@ export function CharacterGearPanel({
                       />
                       <h2 className="gd-char-name">{overview.name}</h2>
                     </div>
-                    <button
-                      type="button"
-                      className="gd-mini-btn"
-                      disabled={gameRunning}
-                      title={gameRunning ? "Close Grim Dawn before renaming" : "Rename character"}
-                      onClick={() => {
-                        setNameInput(overview.name);
-                        setEditingName(true);
-                      }}
-                    >
-                      Rename…
-                    </button>
+                    <div className="btn-row" style={{ gap: 5 }}>
+                      <button
+                        type="button"
+                        className="gd-mini-btn"
+                        disabled={gameRunning}
+                        title={gameRunning ? "Close Grim Dawn before renaming" : "Rename character"}
+                        onClick={() => {
+                          setNameInput(overview.name);
+                          setEditingName(true);
+                        }}
+                      >
+                        Rename…
+                      </button>
+                      <button
+                        type="button"
+                        className="gd-mini-btn"
+                        disabled={gameRunning}
+                        title={gameRunning ? "Close Grim Dawn before cloning" : "Clone into a new character"}
+                        onClick={onOpenClone}
+                      >
+                        Clone…
+                      </button>
+                    </div>
                   </div>
                   <div className="gd-char-subtitle">
                     <span>
@@ -437,10 +474,98 @@ export function CharacterGearPanel({
             </div>
 
             <div className="gd-iron-strip">
-              <span title="Iron Bits">🪙 {overview.money.toLocaleString()}</span>
-              <span>⏱ {formatPlayTime(overview.play_time_seconds)}</span>
-              <span>☠ {overview.deaths}</span>
-              <span>⚔ {overview.kills.toLocaleString()}</span>
+              {!editingCurrency ? (
+                <>
+                  <span title="Iron Bits">🪙 {overview.money.toLocaleString()}</span>
+                  <button
+                    type="button"
+                    className="gd-mini-btn"
+                    disabled={gameRunning}
+                    title={gameRunning ? "Close Grim Dawn before editing Iron Bits" : "Edit Iron Bits & Tributes"}
+                    onClick={() => {
+                      setMoneyInput(overview.money);
+                      setTributesInput(overview.tributes);
+                      setEditingCurrency(true);
+                    }}
+                  >
+                    Edit Bits
+                  </button>
+                  <span>⏱ {formatPlayTime(overview.play_time_seconds)}</span>
+                  <span>☠ {overview.deaths}</span>
+                  <span>⚔ {overview.kills.toLocaleString()}</span>
+                </>
+              ) : (
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    if (gameRunning || savingCurrency) return;
+                    setSavingCurrency(true);
+                    try {
+                      await onUpdateCurrency(
+                        Math.max(0, Math.min(2_000_000_000, Math.round(moneyInput))),
+                        Math.max(0, Math.min(999_999, Math.round(tributesInput))),
+                      );
+                      setEditingCurrency(false);
+                    } finally {
+                      setSavingCurrency(false);
+                    }
+                  }}
+                  style={{ display: "flex", flexDirection: "column", gap: 6, width: "100%" }}
+                >
+                  <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                    <label style={{ fontSize: 11, color: "var(--text-muted)" }}>Iron Bits:</label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={2000000000}
+                      value={moneyInput}
+                      onChange={(e) => setMoneyInput(Number(e.target.value) || 0)}
+                      style={{ width: 115 }}
+                      autoFocus
+                    />
+                    <button
+                      type="button"
+                      className="gd-mini-btn"
+                      onClick={() => setMoneyInput((v) => Math.min(2_000_000_000, v + 100_000))}
+                    >
+                      +100k
+                    </button>
+                    <button
+                      type="button"
+                      className="gd-mini-btn"
+                      onClick={() => setMoneyInput((v) => Math.min(2_000_000_000, v + 1_000_000))}
+                    >
+                      +1M
+                    </button>
+                  </div>
+                  <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                    <label style={{ fontSize: 11, color: "var(--text-muted)" }}>Tributes:</label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={999999}
+                      value={tributesInput}
+                      onChange={(e) => setTributesInput(Number(e.target.value) || 0)}
+                      style={{ width: 85 }}
+                    />
+                    <button
+                      type="submit"
+                      className="primary gd-mini-btn"
+                      disabled={gameRunning || savingCurrency}
+                    >
+                      {savingCurrency ? "…" : "Save"}
+                    </button>
+                    <button
+                      type="button"
+                      className="gd-mini-btn"
+                      disabled={savingCurrency}
+                      onClick={() => setEditingCurrency(false)}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </form>
+              )}
             </div>
           </div>
 
@@ -535,9 +660,21 @@ export function CharacterGearPanel({
                 Hover items to inspect · Open Inventory &amp; Stash to craft, remove, or transfer items across characters &amp; stashes
               </span>
             </div>
-            <button type="button" className="primary" onClick={onOpenInventoryTab}>
-              Manage Inventory, Craft &amp; Transfer…
-            </button>
+            <div className="btn-row">
+              {mainBag && (
+                <button
+                  type="button"
+                  disabled={gameRunning || crafting}
+                  title={gameRunning ? "Close Grim Dawn before crafting" : "Craft an item into Main Backpack"}
+                  onClick={() => setCraftOpen(true)}
+                >
+                  + Craft Gear…
+                </button>
+              )}
+              <button type="button" className="primary" onClick={onOpenInventoryTab}>
+                Manage Inventory, Craft &amp; Transfer…
+              </button>
+            </div>
           </div>
           <div className="gd-bags-layout">
             {mainBag && (
@@ -582,6 +719,40 @@ export function CharacterGearPanel({
             )}
           </div>
         </div>
+      )}
+      {craftOpen && inventory && mainBag && (
+        <CraftItemModal
+          destination={
+            {
+              kind: "character_bag",
+              save_path: inventory.save_path,
+              sack_index: mainBag.sack_index,
+            } as ContainerRef
+          }
+          destinationLabel={`${overview.name} — ${mainBag.label}`}
+          gameRunning={gameRunning}
+          crafting={crafting}
+          onCraft={async (req: CraftItemRequest) => {
+            setCrafting(true);
+            try {
+              const payload = await api.craftInventoryItem(
+                {
+                  kind: "character_bag",
+                  save_path: inventory.save_path,
+                  sack_index: mainBag.sack_index,
+                },
+                req,
+              );
+              setCraftOpen(false);
+              onInventoryMutated(payload.refreshed_loaded, payload.result.message);
+            } catch (err) {
+              setError(String(err));
+            } finally {
+              setCrafting(false);
+            }
+          }}
+          onClose={() => setCraftOpen(false)}
+        />
       )}
     </div>
   );

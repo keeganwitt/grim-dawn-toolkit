@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { api } from "../api";
-import type { CharacterRenderScene } from "../types";
+import type { CharacterRenderScene, GameDatabase, MasteryDef } from "../types";
+import { parseMasteryIndicesFromClassId } from "./MasteryIcons";
 
 interface Character3DViewerProps {
   characterSha: string;
@@ -12,6 +13,11 @@ interface Character3DViewerProps {
     equippedItems: Record<string, string>;
   };
   embedded?: boolean;
+  database?: GameDatabase | null;
+  masteryIndices?: number[];
+  classId?: string | null;
+  className?: string;
+  characterName?: string;
 }
 
 export function Character3DViewer({
@@ -20,15 +26,42 @@ export function Character3DViewer({
   transmuteOverrides,
   speculative,
   embedded = false,
+  database = null,
+  masteryIndices,
+  classId,
+  className,
+  characterName,
 }: Character3DViewerProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const [sceneData, setSceneData] = useState<CharacterRenderScene | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [webglError, setWebglError] = useState<string | null>(null);
+  const [retryToken, setRetryToken] = useState(0);
   const [autoRotate, setAutoRotate] = useState(!embedded);
   const autoRotateRef = useRef(!embedded);
   const resetViewRef = useRef<(() => void) | null>(null);
   const nudgeYawRef = useRef<((delta: number) => void) | null>(null);
+
+  const fallbackMasteries = useMemo<MasteryDef[]>(() => {
+    if (!database) return [];
+    const indices =
+      masteryIndices && masteryIndices.length > 0
+        ? masteryIndices
+        : parseMasteryIndicesFromClassId(classId);
+    return indices
+      .map((idx) => database.masteries.find((m) => m.index === idx))
+      .filter((m): m is MasteryDef => Boolean(m));
+  }, [database, masteryIndices, classId]);
+
+  const resolvedClassName = useMemo(() => {
+    if (className && className.trim()) return className;
+    if (classId && database?.class_names[classId]) return database.class_names[classId];
+    if (fallbackMasteries.length > 0) {
+      return fallbackMasteries.map((m) => m.name).join(" / ");
+    }
+    return "Classless";
+  }, [className, classId, database, fallbackMasteries]);
 
   useEffect(() => {
     autoRotateRef.current = autoRotate;
@@ -43,12 +76,21 @@ export function Character3DViewer({
     let cancelled = false;
     setLoading(true);
     setError(null);
+    setWebglError(null);
     const req = speculative
       ? api.getSpeculativeRenderScene(speculative.isMale, speculative.equippedItems)
       : api.getCharacterRenderScene(weaponSet, transmuteOverrides);
     req
       .then((res) => {
-        if (!cancelled) setSceneData(res);
+        if (!cancelled) {
+          setSceneData(res);
+          if (res.parts.length === 0) {
+            setError(
+              res.warnings[0] ??
+                "No 3D character meshes could be loaded from your local Grim Dawn archives.",
+            );
+          }
+        }
       })
       .catch((err) => {
         if (!cancelled) setError(String(err));
@@ -59,43 +101,57 @@ export function Character3DViewer({
     return () => {
       cancelled = true;
     };
-  }, [characterSha, weaponSet, overridesKey, speculativeKey]);
+  }, [characterSha, weaponSet, overridesKey, speculativeKey, retryToken]);
 
   useEffect(() => {
     const container = hostRef.current;
-    if (!container || !sceneData || sceneData.parts.length === 0) return;
+    if (!container || !sceneData || sceneData.parts.length === 0 || error) return;
 
     const minW = embedded ? 180 : 300;
     const minH = embedded ? 260 : 360;
     const width = Math.max(minW, container.clientWidth);
     const height = Math.max(minH, container.clientHeight);
 
-    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    } catch (err) {
+      setWebglError(
+        `WebGL 3D rendering is unavailable on this display (${err instanceof Error ? err.message : String(err)}).`,
+      );
+      return;
+    }
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(width, height);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.0;
+    renderer.toneMappingExposure = 1.25;
     container.innerHTML = "";
     container.appendChild(renderer.domElement);
 
+    const onContextLost = (ev: Event) => {
+      ev.preventDefault();
+      setWebglError("WebGL graphics context was lost.");
+    };
+    renderer.domElement.addEventListener("webglcontextlost", onContextLost);
+
     const scene = new THREE.Scene();
 
-    const ambient = new THREE.AmbientLight(0xffffff, 0.35);
+    const ambient = new THREE.AmbientLight(0xffffff, 0.95);
     scene.add(ambient);
 
-    const hemi = new THREE.HemisphereLight(0xf5e8d6, 0x2b241d, 0.65);
+    const hemi = new THREE.HemisphereLight(0xfff4e4, 0x4a3f34, 1.0);
     scene.add(hemi);
 
-    const keyLight = new THREE.DirectionalLight(0xffedd6, 1.15);
+    const keyLight = new THREE.DirectionalLight(0xfff1dc, 1.5);
     keyLight.position.set(2.8, 5.0, 4.5);
     scene.add(keyLight);
 
-    const rimLight = new THREE.DirectionalLight(0x9cb9e8, 0.45);
+    const rimLight = new THREE.DirectionalLight(0xb8cff5, 0.65);
     rimLight.position.set(-3.5, 3.2, -3.5);
     scene.add(rimLight);
 
-    const fillLight = new THREE.DirectionalLight(0xffd6b0, 0.45);
+    const fillLight = new THREE.DirectionalLight(0xffe0c0, 0.85);
     fillLight.position.set(-2.6, 2.0, 3.6);
     scene.add(fillLight);
 
@@ -133,14 +189,13 @@ export function Character3DViewer({
         disposables.push(emissiveMap);
       }
 
-      const mat = new THREE.MeshStandardMaterial({
+      // Lambert diffuse shading avoids PBR Fresnel sheen over Grim Dawn's baked-highlight diffuse textures.
+      const mat = new THREE.MeshLambertMaterial({
         color: map ? 0xffffff : 0x9aa3b2,
         map,
         emissive: emissiveMap ? new THREE.Color(0xffc978) : new THREE.Color(0x000000),
         emissiveMap,
-        emissiveIntensity: emissiveMap ? 1.1 : 0,
-        roughness: 0.9,
-        metalness: 0.05,
+        emissiveIntensity: emissiveMap ? 1.0 : 0,
         transparent: false,
         side: THREE.DoubleSide,
       });
@@ -269,10 +324,74 @@ export function Character3DViewer({
       dom.removeEventListener("pointermove", onPointerMove);
       dom.removeEventListener("pointerup", onPointerUp);
       dom.removeEventListener("wheel", onWheel);
+      dom.removeEventListener("webglcontextlost", onContextLost);
       for (const d of disposables) d.dispose();
       renderer.dispose();
     };
-  }, [sceneData, embedded]);
+  }, [sceneData, embedded, error]);
+
+  const fallbackReason = error ?? webglError;
+  const primaryPortrait =
+    fallbackMasteries[0]?.portrait ?? fallbackMasteries[0]?.icon ?? null;
+  const secondaryPortrait =
+    fallbackMasteries[1]?.portrait ?? fallbackMasteries[1]?.icon ?? null;
+
+  const renderPortraitFallback = (reason: string) => (
+    <div className={`gd-portrait-fallback ${embedded ? "embedded" : ""}`}>
+      {primaryPortrait ? (
+        <div className="gd-portrait-fallback-art">
+          <img src={primaryPortrait} alt={fallbackMasteries[0]?.name ?? "Class"} draggable={false} />
+          {secondaryPortrait && (
+            <img
+              src={secondaryPortrait}
+              alt={fallbackMasteries[1]?.name ?? "Secondary Mastery"}
+              className="secondary"
+              draggable={false}
+            />
+          )}
+        </div>
+      ) : (
+        <div className="gd-portrait-fallback-crest" aria-hidden="true">
+          <svg viewBox="0 0 64 64" width="52" height="52">
+            <path
+              d="M32 6 L52 14 V31 C52 45 43 54 32 59 C21 54 12 45 12 31 V14 Z"
+              fill="rgba(212,168,83,0.14)"
+              stroke="#d4a853"
+              strokeWidth="2.2"
+            />
+            <circle cx="32" cy="26" r="8" fill="none" stroke="#d4a853" strokeWidth="2" />
+            <path
+              d="M20 46 C22 39 27 36 32 36 C37 36 42 39 44 46"
+              fill="none"
+              stroke="#d4a853"
+              strokeWidth="2"
+              strokeLinecap="round"
+            />
+          </svg>
+        </div>
+      )}
+
+      <div className="gd-portrait-fallback-meta">
+        {characterName && <div className="gd-portrait-fallback-name">{characterName}</div>}
+        <span className="badge gold">{resolvedClassName}</span>
+        {fallbackMasteries.length > 0 && (
+          <div style={{ fontSize: 11, color: "var(--text-muted)" }}>
+            {fallbackMasteries.map((m) => m.name).join(" + ")}
+          </div>
+        )}
+        <div className="gd-portrait-fallback-reason" title={reason}>
+          3D preview unavailable — showing class portrait fallback.
+        </div>
+        <button
+          type="button"
+          className="gd-mini-btn"
+          onClick={() => setRetryToken((t) => t + 1)}
+        >
+          Retry 3D
+        </button>
+      </div>
+    </div>
+  );
 
   if (embedded) {
     return (
@@ -280,46 +399,50 @@ export function Character3DViewer({
         {loading && (
           <div className="gd-portrait-loading">Loading 3D character…</div>
         )}
-        {error && <div className="gd-portrait-loading">{error}</div>}
+        {!loading && fallbackReason && renderPortraitFallback(fallbackReason)}
         <div
           ref={hostRef}
           className="gd-portrait-canvas"
-          style={{ display: loading || error ? "none" : "block" }}
+          style={{ display: loading || fallbackReason ? "none" : "block" }}
         />
-        <div className="gd-portrait-top-controls">
-          <button
-            type="button"
-            className="gd-mini-btn"
-            title={autoRotate ? "Pause auto-rotate" : "Enable auto-rotate"}
-            onClick={() => setAutoRotate((v) => !v)}
-          >
-            {autoRotate ? "Pause" : "Spin"}
-          </button>
-          <button
-            type="button"
-            className="gd-mini-btn"
-            title="Reset camera angle"
-            onClick={() => resetViewRef.current?.()}
-          >
-            Reset
-          </button>
-        </div>
-        <button
-          type="button"
-          className="gd-rotate-arrow left"
-          title="Rotate character left"
-          onClick={() => nudgeYawRef.current?.(-0.45)}
-        >
-          ↶
-        </button>
-        <button
-          type="button"
-          className="gd-rotate-arrow right"
-          title="Rotate character right"
-          onClick={() => nudgeYawRef.current?.(0.45)}
-        >
-          ↷
-        </button>
+        {!fallbackReason && (
+          <>
+            <div className="gd-portrait-top-controls">
+              <button
+                type="button"
+                className="gd-mini-btn"
+                title={autoRotate ? "Pause auto-rotate" : "Enable auto-rotate"}
+                onClick={() => setAutoRotate((v) => !v)}
+              >
+                {autoRotate ? "Pause" : "Spin"}
+              </button>
+              <button
+                type="button"
+                className="gd-mini-btn"
+                title="Reset camera angle"
+                onClick={() => resetViewRef.current?.()}
+              >
+                Reset
+              </button>
+            </div>
+            <button
+              type="button"
+              className="gd-rotate-arrow left"
+              title="Rotate character left"
+              onClick={() => nudgeYawRef.current?.(-0.45)}
+            >
+              ↶
+            </button>
+            <button
+              type="button"
+              className="gd-rotate-arrow right"
+              title="Rotate character right"
+              onClick={() => nudgeYawRef.current?.(0.45)}
+            >
+              ↷
+            </button>
+          </>
+        )}
       </div>
     );
   }
@@ -341,22 +464,24 @@ export function Character3DViewer({
             Drag to rotate · Scroll to zoom
           </span>
         </div>
-        <div className="btn-row">
-          <button
-            type="button"
-            style={{ padding: "3px 10px", fontSize: 12 }}
-            onClick={() => setAutoRotate((v) => !v)}
-          >
-            {autoRotate ? "Pause Spin" : "Auto-Spin"}
-          </button>
-          <button
-            type="button"
-            style={{ padding: "3px 10px", fontSize: 12 }}
-            onClick={() => resetViewRef.current?.()}
-          >
-            Reset View
-          </button>
-        </div>
+        {!fallbackReason && (
+          <div className="btn-row">
+            <button
+              type="button"
+              style={{ padding: "3px 10px", fontSize: 12 }}
+              onClick={() => setAutoRotate((v) => !v)}
+            >
+              {autoRotate ? "Pause Spin" : "Auto-Spin"}
+            </button>
+            <button
+              type="button"
+              style={{ padding: "3px 10px", fontSize: 12 }}
+              onClick={() => resetViewRef.current?.()}
+            >
+              Reset View
+            </button>
+          </div>
+        )}
       </div>
 
       {loading && (
@@ -364,7 +489,7 @@ export function Character3DViewer({
           Loading 3D meshes &amp; textures from local Grim Dawn archives…
         </div>
       )}
-      {error && <div className="banner error">{error}</div>}
+      {!loading && fallbackReason && renderPortraitFallback(fallbackReason)}
 
       <div
         ref={hostRef}
@@ -375,7 +500,7 @@ export function Character3DViewer({
           background: "radial-gradient(circle at 50% 42%, #232734 0%, #0d0f14 100%)",
           border: "1px solid var(--border)",
           cursor: "grab",
-          display: loading || error ? "none" : "block",
+          display: loading || fallbackReason ? "none" : "block",
         }}
       />
     </div>

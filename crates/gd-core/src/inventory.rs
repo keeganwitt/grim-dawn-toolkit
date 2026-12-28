@@ -1210,3 +1210,358 @@ fn generate_item_seed() -> u32 {
     let mixed = (nanos ^ (nanos >> 21) ^ (nanos.wrapping_mul(0x9e37_79b9_7f4a_7c15))) as u32;
     mixed | 1
 }
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CrossCharItemHit {
+    pub owner_name: String,
+    pub hardcore: bool,
+    pub source_kind: String,
+    pub location_label: String,
+    pub file_path: String,
+    pub container_index: usize,
+    pub item_id: String,
+    pub display_name: String,
+    pub prefix_name: Option<String>,
+    pub suffix_name: Option<String>,
+    pub component_name: Option<String>,
+    pub augment_name: Option<String>,
+    pub slot: String,
+    pub rarity: String,
+    pub level_req: u32,
+    pub stack_count: u32,
+    pub icon_data_url: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CrossCharSearchResult {
+    pub total_matches: usize,
+    pub characters_scanned: usize,
+    pub shared_stashes_scanned: usize,
+    #[serde(default)]
+    pub skipped_files: Vec<String>,
+    pub hits: Vec<CrossCharItemHit>,
+}
+
+pub fn search_all_inventories(
+    save_root: &Path,
+    query: &str,
+    slot_filter: Option<&str>,
+    rarity_filter: Option<&str>,
+    limit: usize,
+    ref_db: &ReferenceDatabase,
+    game_dir: Option<&Path>,
+) -> CrossCharSearchResult {
+    let q = query.trim().to_ascii_lowercase();
+    let mut characters_scanned = 0usize;
+    let mut shared_stashes_scanned = 0usize;
+    let mut skipped_files: Vec<String> = Vec::new();
+
+    struct RawHit {
+        owner_name: String,
+        hardcore: bool,
+        source_kind: String,
+        location_label: String,
+        file_path: String,
+        container_index: usize,
+        base: ItemBase,
+    }
+
+    let mut matched_raw: Vec<RawHit> = Vec::new();
+    let mut check_item = |owner_name: &str,
+                          hardcore: bool,
+                          source_kind: &str,
+                          location_label: String,
+                          file_path: &str,
+                          container_index: usize,
+                          base: &ItemBase| {
+        if base.item_id.is_empty() {
+            return;
+        }
+        let norm_id = normalize_record_path(&base.item_id);
+        let entry = ref_db.find_item(&norm_id);
+        let slot = entry.map(|e| e.slot.as_str()).unwrap_or("Other");
+        let rarity = entry.map(|e| e.rarity.as_str()).unwrap_or("Common");
+
+        if let Some(sf) = slot_filter
+            && !sf.is_empty()
+            && !slot.eq_ignore_ascii_case(sf)
+        {
+            return;
+        }
+        if let Some(rf) = rarity_filter
+            && !rf.is_empty()
+            && !rarity.eq_ignore_ascii_case(rf)
+        {
+            return;
+        }
+
+        if !q.is_empty() {
+            let base_name = entry.map(|e| e.name.as_str()).unwrap_or("");
+            let prefix_name = if base.prefix_id.is_empty() {
+                ""
+            } else {
+                ref_db
+                    .affix_names
+                    .get(&normalize_record_path(&base.prefix_id))
+                    .map(String::as_str)
+                    .unwrap_or("")
+            };
+            let suffix_name = if base.suffix_id.is_empty() {
+                ""
+            } else {
+                ref_db
+                    .affix_names
+                    .get(&normalize_record_path(&base.suffix_id))
+                    .map(String::as_str)
+                    .unwrap_or("")
+            };
+            let comp_name = if base.relic_id.is_empty() {
+                ""
+            } else {
+                ref_db
+                    .find_item(&base.relic_id)
+                    .map(|e| e.name.as_str())
+                    .unwrap_or("")
+            };
+            let aug_name = if base.enchantment_id.is_empty() {
+                ""
+            } else {
+                ref_db
+                    .find_item(&base.enchantment_id)
+                    .map(|e| e.name.as_str())
+                    .unwrap_or("")
+            };
+            let matches_text = base_name.to_ascii_lowercase().contains(&q)
+                || norm_id.contains(&q)
+                || prefix_name.to_ascii_lowercase().contains(&q)
+                || suffix_name.to_ascii_lowercase().contains(&q)
+                || comp_name.to_ascii_lowercase().contains(&q)
+                || aug_name.to_ascii_lowercase().contains(&q)
+                || owner_name.to_ascii_lowercase().contains(&q);
+            if !matches_text {
+                return;
+            }
+        }
+
+        matched_raw.push(RawHit {
+            owner_name: owner_name.to_string(),
+            hardcore,
+            source_kind: source_kind.to_string(),
+            location_label,
+            file_path: file_path.to_string(),
+            container_index,
+            base: base.clone(),
+        });
+    };
+
+    const EQUIP_LABELS: &[&str] = &[
+        "Head", "Amulet", "Chest", "Legs", "Feet", "Hands", "Ring 1", "Ring 2", "Belt",
+        "Shoulders", "Medal", "Relic",
+    ];
+
+    if let Ok(entries) = std::fs::read_dir(save_root) {
+        for entry in entries.flatten() {
+            let gdc = entry.path().join("player.gdc");
+            if !gdc.is_file() {
+                continue;
+            }
+            let save = match CharacterSave::from_file(&gdc) {
+                Ok(s) => s,
+                Err(err) => {
+                    let folder = entry.file_name().to_string_lossy().into_owned();
+                    skipped_files.push(format!("{folder}/player.gdc ({err})"));
+                    continue;
+                }
+            };
+            characters_scanned += 1;
+            let owner = save.header.name.clone();
+            let hc = save.header.hardcore != 0;
+            let path_str = gdc.to_string_lossy().to_string();
+
+            if let Some(ref eq) = save.inventory.equipment {
+                for (idx, item) in eq.equipment.iter().enumerate() {
+                    let lbl = EQUIP_LABELS.get(idx).copied().unwrap_or("Equipped");
+                    check_item(
+                        &owner,
+                        hc,
+                        "equipped",
+                        format!("Equipped: {lbl}"),
+                        &path_str,
+                        idx,
+                        &item.base,
+                    );
+                }
+                for (idx, item) in eq.weapon1.iter().enumerate() {
+                    let lbl = if idx == 0 {
+                        "Equipped: Weapon Set I (Main)"
+                    } else {
+                        "Equipped: Weapon Set I (Off)"
+                    };
+                    check_item(&owner, hc, "equipped", lbl.to_string(), &path_str, idx, &item.base);
+                }
+                for (idx, item) in eq.weapon2.iter().enumerate() {
+                    let lbl = if idx == 0 {
+                        "Equipped: Weapon Set II (Main)"
+                    } else {
+                        "Equipped: Weapon Set II (Off)"
+                    };
+                    check_item(&owner, hc, "equipped", lbl.to_string(), &path_str, idx, &item.base);
+                }
+            }
+
+            for (s_idx, sack) in save.inventory.sacks.iter().enumerate() {
+                let lbl = if s_idx == 0 {
+                    "Main Backpack".to_string()
+                } else {
+                    format!("Extra Bag {s_idx}")
+                };
+                for item in &sack.items {
+                    check_item(&owner, hc, "bag", lbl.clone(), &path_str, s_idx, &item.base);
+                }
+            }
+
+            for (p_idx, page) in save.stash.pages.iter().enumerate() {
+                let lbl = format!("Personal Stash Tab {}", p_idx + 1);
+                for item in &page.items {
+                    check_item(&owner, hc, "personal_stash", lbl.clone(), &path_str, p_idx, &item.base);
+                }
+            }
+        }
+    }
+
+    let shared_candidates = discover_shared_stashes(save_root);
+    for cand in shared_candidates {
+        if !cand.exists {
+            continue;
+        }
+        let p = cand.stash_path.clone();
+        let path_str = p.to_string_lossy().to_string();
+        let stash = match SharedStash::from_file(&p) {
+            Ok(s) => s,
+            Err(err) => {
+                skipped_files.push(format!("{} ({err})", cand.label));
+                continue;
+            }
+        };
+        shared_stashes_scanned += 1;
+        for (s_idx, sack) in stash.sacks.iter().enumerate() {
+            let lbl = format!("Tab {}", s_idx + 1);
+            for item in &sack.items {
+                check_item(
+                    &cand.label,
+                    cand.hardcore,
+                    "shared_stash",
+                    lbl.clone(),
+                    &path_str,
+                    s_idx,
+                    &item.base,
+                );
+            }
+        }
+    }
+
+    let total_matches = matched_raw.len();
+    let page: Vec<RawHit> = matched_raw.into_iter().take(limit.max(1)).collect();
+
+    let mut wanted_bitmaps = HashSet::new();
+    for hit in &page {
+        collect_item_bitmap(&hit.base.item_id, ref_db, &mut wanted_bitmaps);
+    }
+    let icons = game_dir
+        .map(|d| crate::archive::load_tex_icons_as_data_urls(d, &ITEM_ARC_LAYERS, &wanted_bitmaps))
+        .unwrap_or_default();
+
+    let hits = page
+        .into_iter()
+        .map(|hit| {
+            let norm_id = normalize_record_path(&hit.base.item_id);
+            let entry = ref_db.find_item(&norm_id);
+            let base_name = entry
+                .map(|e| e.name.clone())
+                .unwrap_or_else(|| short_item_label(&norm_id));
+            let prefix_name = if hit.base.prefix_id.is_empty() {
+                None
+            } else {
+                let k = normalize_record_path(&hit.base.prefix_id);
+                Some(
+                    ref_db
+                        .affix_names
+                        .get(&k)
+                        .cloned()
+                        .unwrap_or_else(|| short_item_label(&k)),
+                )
+            };
+            let suffix_name = if hit.base.suffix_id.is_empty() {
+                None
+            } else {
+                let k = normalize_record_path(&hit.base.suffix_id);
+                Some(
+                    ref_db
+                        .affix_names
+                        .get(&k)
+                        .cloned()
+                        .unwrap_or_else(|| short_item_label(&k)),
+                )
+            };
+            let component_name = if hit.base.relic_id.is_empty() {
+                None
+            } else {
+                Some(
+                    ref_db
+                        .find_item(&hit.base.relic_id)
+                        .map(|e| e.name.clone())
+                        .unwrap_or_else(|| short_item_label(&hit.base.relic_id)),
+                )
+            };
+            let augment_name = if hit.base.enchantment_id.is_empty() {
+                None
+            } else {
+                Some(
+                    ref_db
+                        .find_item(&hit.base.enchantment_id)
+                        .map(|e| e.name.clone())
+                        .unwrap_or_else(|| short_item_label(&hit.base.enchantment_id)),
+                )
+            };
+            let mut parts = Vec::new();
+            if let Some(ref p) = prefix_name {
+                parts.push(p.as_str());
+            }
+            parts.push(base_name.as_str());
+            if let Some(ref s) = suffix_name {
+                parts.push(s.as_str());
+            }
+            let icon_data_url = entry
+                .and_then(|e| e.bitmap_path.as_ref())
+                .and_then(|bmp| icons.get(bmp).cloned());
+
+            CrossCharItemHit {
+                owner_name: hit.owner_name,
+                hardcore: hit.hardcore,
+                source_kind: hit.source_kind,
+                location_label: hit.location_label,
+                file_path: hit.file_path,
+                container_index: hit.container_index,
+                item_id: norm_id,
+                display_name: parts.join(" "),
+                prefix_name,
+                suffix_name,
+                component_name,
+                augment_name,
+                slot: entry.map(|e| e.slot.clone()).unwrap_or_else(|| "Other".to_string()),
+                rarity: entry.map(|e| e.rarity.clone()).unwrap_or_else(|| "Common".to_string()),
+                level_req: entry.map(|e| e.level_req).unwrap_or(0),
+                stack_count: hit.base.stack_count.max(1),
+                icon_data_url,
+            }
+        })
+        .collect();
+
+    CrossCharSearchResult {
+        total_matches,
+        characters_scanned,
+        shared_stashes_scanned,
+        skipped_files,
+        hits,
+    }
+}
