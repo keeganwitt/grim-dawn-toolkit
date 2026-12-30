@@ -4,6 +4,7 @@ import type {
   SaveRootCandidate,
   SaveSourceKind,
 } from "../types";
+import { AppVersionWidget } from "./AppVersionWidget";
 import { MasteryIcons } from "./MasteryIcons";
 
 interface CharacterSidebarProps {
@@ -53,6 +54,7 @@ export function CharacterSidebar({
           <img src="/favicon.png" alt="" className="app-brand-icon" />
           <h1 className="app-title">Grim Dawn Toolkit</h1>
         </div>
+        <AppVersionWidget />
       </div>
 
       <div className="sidebar-section">
