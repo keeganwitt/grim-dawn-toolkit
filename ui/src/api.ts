@@ -25,6 +25,7 @@ import type {
   MusicTrack,
   PetQueryResult,
   ReferenceSummaryPayload,
+  ReleaseCheckResult,
   RespecDraft,
   RespecPreview,
   SaveSourceKind,
@@ -37,6 +38,12 @@ import type {
 } from "./types";
 
 export const api = {
+  getAppVersion: () => invoke<string>("get_app_version"),
+
+  checkForUpdates: () => invoke<ReleaseCheckResult>("check_for_updates"),
+
+  openReleaseUrl: (url: string) => invoke<void>("open_release_url", { url }),
+
   checkGameRunning: () => invoke<boolean>("check_game_running"),
 
   bootstrap: () => invoke<BootstrapPayload>("bootstrap"),
