@@ -4,6 +4,26 @@ An independent, open-source Windows desktop toolkit for **Grim Dawn** built with
 
 All game data (masteries, skill trees, devotion constellations, items, campaign monsters, Shattered Realm variants, pets, shrines, world map tiles, 3D character/equipment meshes, and soundtrack audio) is read directly from your local Grim Dawn installation's `.arz` and `.arc` archives—no copyrighted assets are bundled and no external scraping is required.
 
+## Screenshots
+
+### Skill tree
+
+Inspect Cadence and its rank in the Soldier mastery tree.
+
+![Soldier mastery tree with Cadence pinned in the skill inspector](./docs/screenshots/skill-tree.webp)
+
+### Devotions
+
+Filter to invested constellations and review unlocked stars and affinity totals.
+
+![Devotion panel showing affinity totals and invested stars in Assassin’s Blade, Crossroads, and Tortoise](./docs/screenshots/devotions.webp)
+
+### World map
+
+Explore Cairn with riftgate and devotion shrine markers.
+
+![Cairn world map with labeled regions, blue riftgate markers, and gold shrine markers](./docs/screenshots/world-map.webp)
+
 ## Implemented Features
 
 - **Character Sheet, Paperdoll & 3D Character Viewer**
