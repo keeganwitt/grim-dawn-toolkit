@@ -1,5 +1,9 @@
 use std::path::{Path, PathBuf};
 
+#[cfg(all(test, target_os = "linux"))]
+#[path = "discovery_linux_tests.rs"]
+mod linux_tests;
+
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -56,6 +60,21 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
     out
 }
 
+#[cfg(target_os = "linux")]
+pub fn detect_game_install_dirs() -> Vec<PathBuf> {
+    linux_install_dirs(&crate::steam_linux::SteamPaths::discover())
+}
+
+#[cfg(target_os = "linux")]
+fn linux_install_dirs(steam: &crate::steam_linux::SteamPaths) -> Vec<PathBuf> {
+    steam
+        .install_dirs("219990", "Grim Dawn")
+        .into_iter()
+        .filter(|path| path.join("database/database.arz").is_file())
+        .collect()
+}
+
+#[cfg(not(target_os = "linux"))]
 pub fn detect_game_install_dirs() -> Vec<PathBuf> {
     let mut candidates = Vec::new();
     let static_paths = [
@@ -98,6 +117,7 @@ pub fn detect_game_install_dirs() -> Vec<PathBuf> {
     candidates
 }
 
+#[cfg(not(target_os = "linux"))]
 fn find_steam_library_vdf() -> Option<PathBuf> {
     for base in [r"C:\Program Files (x86)\Steam", r"C:\Program Files\Steam"] {
         let p = PathBuf::from(base).join("steamapps").join("libraryfolders.vdf");
@@ -108,6 +128,36 @@ fn find_steam_library_vdf() -> Option<PathBuf> {
     None
 }
 
+#[cfg(target_os = "linux")]
+pub fn discover_save_roots() -> Vec<SaveRootCandidate> {
+    linux_save_roots(&crate::steam_linux::SteamPaths::discover())
+}
+
+#[cfg(target_os = "linux")]
+fn linux_save_roots(steam: &crate::steam_linux::SteamPaths) -> Vec<SaveRootCandidate> {
+    let mut roots = Vec::new();
+    for path in steam.proton_save_dirs("219990", "Documents/My Games/Grim Dawn/save/main") {
+        roots.push(SaveRootCandidate {
+            character_count: count_characters_in_root(&path),
+            kind: SaveSourceKind::LocalDocuments,
+            label: "Proton Documents Saves".into(),
+            path,
+        });
+    }
+    for (account, path) in steam.cloud_save_dirs("219990", "save/main") {
+        if !roots.iter().any(|root| root.path == path) {
+            roots.push(SaveRootCandidate {
+                character_count: count_characters_in_root(&path),
+                kind: SaveSourceKind::SteamCloud,
+                label: format!("Steam Cloud Saves (Account {account})"),
+                path,
+            });
+        }
+    }
+    roots
+}
+
+#[cfg(not(target_os = "linux"))]
 pub fn discover_save_roots() -> Vec<SaveRootCandidate> {
     let mut roots = Vec::new();
 

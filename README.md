@@ -41,6 +41,10 @@ All game data (masteries, skill trees, devotion constellations, items, campaign 
 - Contributor & agent guide: [`AGENTS.md`](./AGENTS.md)
 - Binary & archive format specifications: [`docs/file-formats/`](./docs/file-formats/)
 
+## Steam and Proton paths
+
+On Linux, the toolkit can look up Steam game libraries, including native and Flatpak Steam installations, and locate saves in the game's Proton prefix. Linux installer builds and the Proton running-game write guard are tracked separately.
+
 ## Building a Release
 
 On `main`, commit the version in `ui/src-tauri/tauri.conf.json` and push it to `origin/main`. From PowerShell, preview the tag, then run the script when ready.
