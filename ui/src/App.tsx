@@ -718,15 +718,6 @@ export default function App() {
               </div>
             ) : (
               <>
-                {loaded.summary.source_kind === "steam_cloud" && (
-                  <div className="banner warn">
-                    <span>
-                      Editing a Steam Cloud save. Close Grim Dawn before applying changes so Steam
-                      Cloud sync does not overwrite your edits.
-                    </span>
-                  </div>
-                )}
-
                 {activeTab === "gear" && (
                   <CharacterGearPanel
                     database={database}
