@@ -5,6 +5,8 @@ pub mod character_ops;
 pub mod cipher;
 pub mod collections;
 pub mod discovery;
+#[cfg(target_os = "linux")]
+mod steam_linux;
 pub mod error;
 pub mod factions;
 pub mod gamedata;
