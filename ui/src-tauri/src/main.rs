@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod window_state;
+
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -1731,6 +1733,7 @@ async fn export_soundtrack_track(
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .on_window_event(window_state::record)
         .setup(|app| {
             let data_dir = app
                 .path()
@@ -1745,7 +1748,7 @@ fn main() {
                 backup_root: data_dir.join("backups"),
                 cache_root: data_dir.join("cache"),
             });
-            Ok(())
+            window_state::restore(app)
         })
         .invoke_handler(tauri::generate_handler![
             check_game_running,
